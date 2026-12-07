@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --color-ink-950: #0b1020;
+  --color-ink-900: #111830;
+  --color-ink-850: #151d38;
+  --color-ink-800: #1b2444;
+  --color-ink-700: #26315a;
+  --color-ink-500: #5b6690;
+  --color-ink-400: #8b95bd;
+  --color-ink-300: #b4bcdc;
+  --color-ink-200: #d0d5ea;
+  --color-ink-100: #e8ebf7;
+  --color-sun: #fbbf24;
+  --color-rose: #f472b6;
+}
+
+@layer base {
+  html { color-scheme: dark; }
+  body { min-height: 100dvh; }
+  ::selection { background: color-mix(in oklab, var(--color-sun) 35%, transparent); }
+}
+
+@utility card {
+  @apply rounded-2xl border border-ink-800 bg-ink-900/80 shadow-[0_1px_0_0_rgba(255,255,255,0.03)_inset];
+}
+@utility chip {
+  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-sun text-ink-950 hover:brightness-110;
+}
+@utility btn-ghost {
+  @apply btn border border-ink-700 text-ink-100 hover:bg-ink-800;
+}
+@utility input {
+  @apply w-full rounded-xl border border-ink-700 bg-ink-950 px-3 py-2 text-sm outline-none placeholder:text-ink-500 focus:border-sun;
+}
+
+@keyframes pulse-dot { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+.live-dot { animation: pulse-dot 1.6s ease-in-out infinite; }

@@ -1,0 +1,12 @@
+{
+  "name": "radar-de-sorteios",
+  "private": true,
+  "type": "module",
+  "description": "Radar de Sorteios: escuta rádios, detecta sorteios e avisa. Roda 100% na nuvem (Supabase + Gemini + Vercel).",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.js\""
+  }
+}

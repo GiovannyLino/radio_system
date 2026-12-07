@@ -1,0 +1,114 @@
+// Tarefa de análise: uma chamada ao Gemini com os trechos da rodada (áudio na Files API),
+// grava as detecções com hora real e apaga os arquivos no Google.
+
+import { env } from './env.js';
+import { generateJsonRouted, deleteFile, QuotaError } from './gemini.js';
+import { SYSTEM, PROMPT_VERSION, buildParts, responseSchema, toDetections } from './analysis.js';
+import { consolidate } from './consolidate.js';
+import * as db from './db.js';
+
+const MAX_ATTEMPTS = 3;
+
+/** Modelos em ordem de preferência, sem os que já gastaram a cota diária (RPD) no dia do Pacífico. */
+export async function availableModels() {
+  const models = env('GEMINI_MODELS', 'gemini-3.5-flash-lite,gemini-3.1-flash-lite').split(',').map((m) => m.trim()).filter(Boolean);
+  const rpd = Number(env('GEMINI_RPD', '500'));
+  const margin = Number(env('GEMINI_RPD_MARGIN', '10'));
+  const used = new Map((await db.rpc('llm_calls_today')).map((r) => [r.model, Number(r.calls)]));
+  return models.filter((m) => (used.get(m) ?? 0) < rpd - margin);
+}
+
+export async function analyzeTask({ chunk_ids: ids } = {}) {
+  if (!Array.isArray(ids) || !ids.length) return { ok: false, error: 'chunk_ids vazio' };
+  const list = ids.map(Number).filter(Number.isInteger).join(',');
+  const rows = await db.select('capture_chunks',
+    `id=in.(${list})&status=eq.analyzing&select=id,station_id,audio_start,audio_s,mime,gemini_file,gemini_uri,attempts,stations(name,web_delay_s)&order=station_id`);
+  const chunks = rows.filter((r) => r.gemini_uri && r.audio_start).map((r) => ({
+    id: r.id, stationId: r.station_id, stationName: r.stations?.name ?? r.station_id, webDelayS: r.stations?.web_delay_s ?? 0,
+    audioStart: r.audio_start, audioS: r.audio_s, mime: r.mime, fileUri: r.gemini_uri, fileName: r.gemini_file, attempts: r.attempts,
+  }));
+  if (!chunks.length) return { ok: true, analyzed: 0 };
+  const chunkIds = chunks.map((c) => c.id);
+  const inIds = `id=in.(${chunkIds.join(',')})`;
+  const withSpeech = env('EVAL_SPEECH', '0') === '1';
+
+  let r;
+  try {
+    const models = await availableModels();
+    if (!models.length) throw new QuotaError('cota diária de todos os modelos atingida (contagem local)', null, null);
+    r = await generateJsonRouted({
+      models, system: SYSTEM, user: buildParts(chunks, { withSpeech }), schema: responseSchema({ withSpeech }), temperature: 0,
+    });
+  } catch (err) {
+    const quota = err instanceof QuotaError;
+    await db.insert('llm_calls', [{
+      model: err.model ?? null, prompt_version: PROMPT_VERSION, chunk_ids: chunkIds, status: quota ? 'quota' : 'error',
+      skipped: err.skipped ?? null, error: String(err?.message ?? err).slice(0, 500),
+    }]);
+    // devolve para nova tentativa (o despachante reenvia) ou desiste e apaga o áudio no Google
+    const attempts = Math.max(...chunks.map((c) => c.attempts)) + 1;
+    const giveUp = attempts >= MAX_ATTEMPTS;
+    await db.update('capture_chunks', inIds, {
+      status: giveUp ? 'failed' : 'uploaded', attempts, error: `análise: ${String(err?.message ?? err).slice(0, 300)}`,
+    });
+    if (giveUp) await deleteAll(chunks, inIds);
+    return { ok: false, error: String(err?.message ?? err) };
+  }
+
+  const audioTokens = r.usage.byModality?.find((m) => m.modality === 'AUDIO')?.tokenCount ?? null;
+  await db.insert('llm_calls', [{
+    model: r.model, prompt_version: PROMPT_VERSION, chunk_ids: chunkIds, status: 'ok', latency_ms: r.latencyMs,
+    input_tokens: r.usage.input, audio_tokens: audioTokens, output_tokens: r.usage.output, thinking_tokens: r.usage.thinking,
+    retries: r.retries, skipped: r.skipped.length ? r.skipped : null,
+  }]);
+
+  const webDelayS = Object.fromEntries(chunks.map((c) => [c.stationId, c.webDelayS]));
+  const { rows: detections, speech } = toDetections(r.json, chunks, { webDelayS });
+  let consolidated = 0;
+  if (detections.length) {
+    const inserted = await db.insert('detections', detections.map((d) => ({ ...d, model: r.model, prompt_version: PROMPT_VERSION })),
+      { onConflict: 'chunk_id,evidencia', ignoreDuplicates: true, returning: true });
+    consolidated = await consolidateAll(inserted ?? []);
+  }
+  if (speech.length) {
+    await db.insert('eval_speech', speech.map((s) => ({ chunk_id: s.chunkId, text: s.text })), { onConflict: 'chunk_id' });
+  }
+  await db.update('capture_chunks', inIds, { status: 'analyzed', analyzed_at: new Date().toISOString(), error: null });
+  await deleteAll(chunks, inIds);
+  return { ok: true, analyzed: chunks.length, detections: detections.length, consolidated, model: r.model };
+}
+
+/** Junta cada detecção nova a um sorteio (novo, nova menção ou encerramento), em ordem de fala. */
+export async function consolidateAll(dets) {
+  if (!dets.length) return 0;
+  const stations = [...new Set(dets.map((d) => d.station_id))];
+  const since = new Date(Date.now() - 13 * 3_600_000).toISOString();
+  const inStations = `station_id=in.(${stations.map((s) => `"${s}"`).join(',')})`;
+  const recent = await db.select('giveaways', `${inStations}&status=neq.encerrado&last_seen_at=gte.${since}&order=last_seen_at.desc&limit=200`);
+  const progRows = await db.select('programs', `${inStations}&select=station_id,name,days,start_time,end_time`);
+  const programsOf = (sid) => progRows.filter((p) => p.station_id === sid).map((p) => ({ name: p.name, days: p.days, start: p.start_time.slice(0, 5), end: p.end_time.slice(0, 5) }));
+  let n = 0;
+  for (const d of [...dets].sort((a, b) => String(a.spoken_at).localeCompare(String(b.spoken_at)))) {
+    const c = consolidate(d, recent, { programs: programsOf(d.station_id) });
+    let giveawayId = c.giveawayId ?? null;
+    if (c.action === 'insert') {
+      const [g] = await db.insert('giveaways', [c.row], { returning: true });
+      giveawayId = g.id;
+      recent.unshift(g);
+    } else if (c.action === 'update' || c.action === 'close') {
+      const [g] = await db.update('giveaways', `id=eq.${c.giveawayId}`, c.patch);
+      const i = recent.findIndex((x) => x.id === c.giveawayId);
+      if (g && i >= 0) recent[i] = g;
+    }
+    await db.update('detections', `id=eq.${d.id}`, { giveaway_id: giveawayId, consolidation: `${c.action}: ${c.reason}` });
+    if (c.action !== 'skip') n++;
+  }
+  return n;
+}
+
+async function deleteAll(chunks, inIds) {
+  const results = await Promise.allSettled(chunks.filter((c) => c.fileName).map((c) => deleteFile(c.fileName)));
+  if (results.every((x) => x.status === 'fulfilled')) {
+    await db.update('capture_chunks', inIds, { gemini_deleted_at: new Date().toISOString() });
+  }
+}

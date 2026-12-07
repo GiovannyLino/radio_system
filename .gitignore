@@ -1,0 +1,24 @@
+# segredos
+.env
+.env.*
+!.env.example
+
+# dados locais (áudio e transcrições nunca vão para o git)
+data/
+models/
+
+# dependências e builds
+node_modules/
+dist/
+.vite/
+__pycache__/
+*.pyc
+.venv/
+
+# ferramentas
+.playwright-mcp/
+*.log
+
+# supabase CLI
+supabase/.temp/
+supabase/.branches/

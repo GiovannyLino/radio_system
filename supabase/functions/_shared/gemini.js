@@ -1,0 +1,242 @@
+// Cliente mínimo da Gemini API (REST) com saída JSON por schema e Files API.
+// Sem SDK para rodar igual no Deno (Edge Functions) e no Node (testes).
+
+import { env } from './env.js';
+
+const API = 'https://generativelanguage.googleapis.com';
+
+export class QuotaError extends Error {
+  constructor(message, retryAfterMs, model) {
+    super(message);
+    this.name = 'QuotaError';
+    this.retryAfterMs = retryAfterMs;
+    this.model = model;
+  }
+}
+
+const key = (apiKey) => {
+  const k = apiKey ?? env('GEMINI_API_KEY');
+  if (!k) throw new Error('GEMINI_API_KEY ausente');
+  return k;
+};
+
+function retryDelayMs(errBody) {
+  const info = errBody?.error?.details?.find((d) => d['@type']?.includes('RetryInfo'));
+  const m = info?.retryDelay?.match(/^([\d.]+)s$/);
+  return m ? Math.ceil(Number(m[1]) * 1000) : null;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Gera JSON validado por schema.
+ * @param {object} o
+ * @param {string} o.model
+ * @param {string} o.system
+ * @param {string|Array<object>} o.user   texto, ou lista de `parts` (text / fileData / inlineData)
+ * @param {object} o.schema               JSON Schema da resposta
+ * @param {number} [o.maxRetries=2]       retries em 5xx e em 429 curto (≤ 20 s)
+ */
+export async function generateJson({ model, system, user, schema, apiKey, temperature, maxRetries = 2, timeoutMs = 120_000 }) {
+  const parts = typeof user === 'string' ? [{ text: user }] : user;
+  const body = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseJsonSchema: schema,
+      ...(temperature === undefined ? {} : { temperature }),
+    },
+  };
+  let attempt = 0;
+  for (;;) {
+    const t0 = Date.now();
+    let res;
+    try {
+      res = await fetch(`${API}/v1beta/models/${model}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': key(apiKey) },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      if (attempt++ >= maxRetries) throw err;
+      await sleep(2 ** attempt * 1000);
+      continue;
+    }
+    const latencyMs = Date.now() - t0;
+    const text = await res.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = null; }
+    if (res.status === 429) {
+      const wait = retryDelayMs(data);
+      // cota diária ou espera longa: não adianta segurar a função; o roteador tenta outro modelo
+      if (wait === null || wait > 20_000 || attempt++ >= maxRetries) {
+        throw new QuotaError(data?.error?.message ?? 'cota esgotada', wait, model);
+      }
+      await sleep(wait);
+      continue;
+    }
+    if (res.status >= 500) {
+      if (attempt++ >= maxRetries) throw new Error(`Gemini HTTP ${res.status}: ${text.slice(0, 300)}`);
+      await sleep(2 ** attempt * 1000);
+      continue;
+    }
+    if (!res.ok || !data) throw new Error(`Gemini HTTP ${res.status}: ${text.slice(0, 300)}`);
+    const cand = data.candidates?.[0];
+    const out = (cand?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('');
+    let json;
+    try { json = JSON.parse(out); } catch {
+      throw new Error(`resposta não é JSON (finishReason=${cand?.finishReason}): ${out.slice(0, 200)}`);
+    }
+    const u = data.usageMetadata ?? {};
+    return {
+      json,
+      latencyMs,
+      finishReason: cand?.finishReason,
+      usage: {
+        input: u.promptTokenCount ?? 0,
+        output: u.candidatesTokenCount ?? 0,
+        thinking: u.thoughtsTokenCount ?? 0,
+        cached: u.cachedContentTokenCount ?? 0,
+        byModality: u.promptTokensDetails ?? null,
+      },
+      model,
+      retries: attempt,
+    };
+  }
+}
+
+/** Tenta os modelos em ordem; pula para o próximo quando a cota de um acaba. */
+export async function generateJsonRouted({ models, ...o }) {
+  const skipped = [];
+  for (const model of models) {
+    try {
+      const r = await generateJson({ model, ...o });
+      return { ...r, skipped };
+    } catch (err) {
+      if (err instanceof QuotaError) { skipped.push({ model, error: err.message.slice(0, 200) }); continue; }
+      throw err;
+    }
+  }
+  const e = new QuotaError(`cota esgotada em todos os modelos: ${models.join(', ')}`, null, null);
+  e.skipped = skipped;
+  throw e;
+}
+
+/** Modelo ocupado, fora do ar ou sem resposta: o roteador do chat passa para o próximo. */
+export class UnavailableError extends Error {
+  constructor(message, model) {
+    super(message);
+    this.name = 'UnavailableError';
+    this.model = model;
+  }
+}
+
+/**
+ * Resposta em texto livre (chat), conversa com várias mensagens.
+ * Gemma não aceita systemInstruction na API: as instruções vão no início da 1ª mensagem.
+ * @param {Array<{role:'user'|'model', parts:Array<{text:string}>}>} o.contents
+ */
+export async function generateText({ model, system, contents, apiKey, temperature = 0.3, maxOutputTokens = 800, timeoutMs = 25_000 }) {
+  const inline = model.startsWith('gemma-');
+  const cs = contents.map((c) => ({ role: c.role, parts: c.parts.map((p) => ({ ...p })) }));
+  if (inline && system) cs[0].parts.unshift({ text: `${system}\n\n---\n\n` });
+  const body = {
+    ...(inline || !system ? {} : { systemInstruction: { parts: [{ text: system }] } }),
+    contents: cs,
+    generationConfig: { temperature, maxOutputTokens },
+  };
+  const t0 = Date.now();
+  let res;
+  try {
+    res = await fetch(`${API}/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': key(apiKey) },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    throw new UnavailableError(`sem resposta: ${err?.message ?? err}`, model);
+  }
+  const text = await res.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = null; }
+  if (res.status === 429) throw new QuotaError(data?.error?.message ?? 'cota esgotada', retryDelayMs(data), model);
+  if (!res.ok || !data) throw new UnavailableError(`HTTP ${res.status}: ${(data?.error?.message ?? text).slice(0, 200)}`, model);
+  const cand = data.candidates?.[0];
+  const out = (cand?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim();
+  if (!out) throw new UnavailableError(`resposta vazia (finishReason=${cand?.finishReason})`, model);
+  const u = data.usageMetadata ?? {};
+  return {
+    text: out, model, latencyMs: Date.now() - t0, finishReason: cand?.finishReason,
+    usage: { input: u.promptTokenCount ?? 0, output: u.candidatesTokenCount ?? 0, thinking: u.thoughtsTokenCount ?? 0 },
+  };
+}
+
+/**
+ * Tenta os modelos em ordem; pula o que estiver sem cota, ocupado ou com erro.
+ * budgetMs = tempo total máximo (a pessoa está esperando a resposta na tela).
+ */
+export async function generateTextRouted({ models, timeoutMs = 12_000, budgetMs = 30_000, ...o }) {
+  const skipped = [];
+  const t0 = Date.now();
+  for (const model of models) {
+    const left = budgetMs - (Date.now() - t0);
+    if (left < 3000) { skipped.push({ model, error: 'sem tempo (limite da resposta)' }); continue; }
+    try {
+      const r = await generateText({ model, ...o, timeoutMs: Math.min(timeoutMs, left) });
+      return { ...r, skipped };
+    } catch (err) {
+      skipped.push({ model, error: String(err?.message ?? err).slice(0, 200) });
+    }
+  }
+  const e = new UnavailableError(`nenhum modelo respondeu: ${models.join(', ')}`, null);
+  e.skipped = skipped;
+  throw e;
+}
+
+/**
+ * Envia um arquivo para a Files API (protocolo resumable, em 2 passos).
+ * Os arquivos ficam 48 h no Google e são apagados por nós logo após a análise.
+ * @returns {Promise<{name:string, uri:string, mimeType:string, state:string, sizeBytes:string}>}
+ */
+export async function uploadFile({ bytes, mime, displayName, apiKey, timeoutMs = 60_000 }) {
+  const start = await fetch(`${API}/upload/v1beta/files`, {
+    method: 'POST',
+    headers: {
+      'x-goog-api-key': key(apiKey),
+      'X-Goog-Upload-Protocol': 'resumable',
+      'X-Goog-Upload-Command': 'start',
+      'X-Goog-Upload-Header-Content-Length': String(bytes.length),
+      'X-Goog-Upload-Header-Content-Type': mime,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ file: { display_name: displayName } }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const uploadUrl = start.headers.get('x-goog-upload-url');
+  if (!start.ok || !uploadUrl) throw new Error(`Files API start HTTP ${start.status}: ${(await start.text()).slice(0, 300)}`);
+  const up = await fetch(uploadUrl, {
+    method: 'POST',
+    headers: { 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' },
+    body: bytes,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const text = await up.text();
+  if (!up.ok) throw new Error(`Files API upload HTTP ${up.status}: ${text.slice(0, 300)}`);
+  return JSON.parse(text).file;
+}
+
+export async function getFile(name, { apiKey } = {}) {
+  const r = await fetch(`${API}/v1beta/${name}`, { headers: { 'x-goog-api-key': key(apiKey) } });
+  if (!r.ok) throw new Error(`Files API get HTTP ${r.status}`);
+  return r.json();
+}
+
+/** Apaga o arquivo no Google. 404 conta como apagado (já expirou). */
+export async function deleteFile(name, { apiKey } = {}) {
+  const r = await fetch(`${API}/v1beta/${name}`, { method: 'DELETE', headers: { 'x-goog-api-key': key(apiKey) } });
+  if (!r.ok && r.status !== 404) throw new Error(`Files API delete HTTP ${r.status}`);
+  return true;
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "f0-relativo",
+    "falas": [
+      "Você está ouvindo a Mix FM, a rádio que toca tudo.",
+      "Agora no trânsito, a Marginal Tietê está lenta no sentido Castello Branco.",
+      "Atenção, galera: daqui a duas horas, no Mix Tudo, vamos sortear um par de ingressos para o show de sábado no Allianz Parque.",
+      "Para participar, mande a palavra MIX pelo WhatsApp da rádio.",
+      "E agora, mais música na Mix."
+    ],
+    "esperado": [
+      { "categoria": "sorteio_radio", "tempo_tipo": "relativo", "minutos": 120, "premio_contem": "ingresso", "canal": "whatsapp", "palavra_chave": "MIX" }
+    ]
+  },
+  {
+    "id": "f0-passado-e-publicidade",
+    "falas": [
+      "Parabéns à ouvinte Maria, de Guarulhos, ganhadora do sorteio de ontem.",
+      "Na Loja Tal, comprou, concorreu: são três carros no sorteio de Natal. Regulamento no site.",
+      "Hoje vai fazer sol a tarde toda em São Paulo, com máxima de trinta graus."
+    ],
+    "esperado": [
+      { "categoria": "resultado_ou_passado" },
+      { "categoria": "publicidade_com_sorteio", "premio_contem": "carro" }
+    ]
+  }
+]

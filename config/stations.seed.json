@@ -1,0 +1,115 @@
+{
+  "_comment": "Cadastro inicial das rádios. Vira a tabela stations/station_streams no Supabase (Fase 2); depois disso o admin edita pelo site. Monitoramento 24 h por padrão. Gazeta e Disney ficam inativas até haver autorização por escrito (ver docs/pedidos-de-autorizacao.md).",
+  "verifiedAt": "2026-12-07",
+  "defaults": {
+    "timezone": "America/Sao_Paulo",
+    "monitoredHours": [{ "days": [0, 1, 2, 3, 4, 5, 6], "from": "00:00", "to": "24:00" }]
+  },
+  "stations": [
+    {
+      "id": "bandfm",
+      "name": "Band FM",
+      "city": "São Paulo",
+      "frequency": "96.1",
+      "active": true,
+      "streams": [
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/BANDFM_SPAAC.aac?dist=bandsite", "format": "aac 65 kbps", "primary": true, "sourcePage": "https://www.band.com.br/radios (mesmo ponto BANDFM_SPAAC do HLS, em fluxo contínuo; verificado em 07/12/2026)" },
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/BANDFM_SPAAC.m3u8?dist=bandsite", "format": "hls/aac 65 kbps", "primary": false, "sourcePage": "https://www.band.com.br/radios" }
+      ],
+      "terms": { "url": "https://privacy.band.com.br/", "status": "nao_confirmado", "notes": "Página de termos bloqueia leitura automatizada; conteúdo não lido." }
+    },
+    {
+      "id": "nativa",
+      "name": "Nativa FM",
+      "city": "São Paulo",
+      "frequency": null,
+      "active": true,
+      "streams": [
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/NATIVA_SPAAC.aac?dist=bandsite", "format": "aac 65 kbps", "primary": true, "sourcePage": "https://www.band.com.br/radios (mesmo ponto NATIVA_SPAAC do HLS, em fluxo contínuo; verificado em 07/12/2026)" },
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/NATIVA_SPAAC.m3u8?dist=bandsite", "format": "hls/aac 65 kbps", "primary": false, "sourcePage": "https://www.band.com.br/radios" }
+      ],
+      "terms": { "url": "https://privacy.band.com.br/", "status": "nao_confirmado", "notes": "Mesmo documento do Grupo Bandeirantes; não lido." }
+    },
+    {
+      "id": "disney",
+      "name": "Rádio Disney",
+      "city": "São Paulo",
+      "frequency": "91.3",
+      "active": false,
+      "inactiveReason": "Termos da Disney (maio/2024) proíbem acessar ou monitorar os serviços por meios automatizados sem autorização prévia por escrito. Aguardando autorização.",
+      "streams": [
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/DISNEY_BRA_SP.mp3?dist=web-radiodisney", "format": "mp3 96 kbps", "primary": true, "sourcePage": "https://radiodisney.com.br/" }
+      ],
+      "terms": { "url": "https://disneytermsofuse.com/brazilian-portuguese/", "status": "conflito", "notes": "Seção 2: proíbe acessar, monitorar ou copiar elementos dos Serviços Disney (inclui extração de dados e scrapers) sem autorização prévia por escrito; uso pessoal e não comercial. Atualizado em maio/2024." }
+    },
+    {
+      "id": "mix",
+      "name": "Mix FM",
+      "city": "São Paulo",
+      "frequency": null,
+      "active": true,
+      "streams": [
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/MIXFM_SAOPAULOAAC.aac?dist=mix-web-player-radio-ao-vivo", "format": "aac 65 kbps", "primary": true, "sourcePage": "https://radiomixfm.com.br/ao-vivo/" },
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/MIXFM_SAOPAULO.mp3?dist=mix-web-player-radio-ao-vivo", "format": "mp3", "primary": false, "sourcePage": "https://radiomixfm.com.br/ao-vivo/" }
+      ],
+      "terms": { "url": "https://radiomixfm.com.br/politica-de-privacidade", "status": "sem_restricao_encontrada", "notes": "Só política de privacidade; nada sobre reprodução ou acesso automatizado." }
+    },
+    {
+      "id": "jovempan",
+      "name": "Jovem Pan FM",
+      "city": "São Paulo",
+      "frequency": "100.9",
+      "active": true,
+      "streams": [
+        { "url": "https://stream-284.zeno.fm/c45wbq2us3buv", "format": "aac 126 kbps", "primary": true, "sourcePage": "https://jovempan.com.br/ (radio-player.js, entrada jp-fm)" }
+      ],
+      "terms": { "url": "https://jovempan.com.br/?p=2", "status": "restricao_reproducao", "notes": "Reprodução sem autorização prévia, expressa e escrita é vedada; não trata de acesso automatizado. Atualizado 05/09/2023. O sistema não reproduz nem redistribui." }
+    },
+    {
+      "id": "metropolitana",
+      "name": "Metropolitana FM",
+      "city": "São Paulo",
+      "frequency": "98.5",
+      "active": true,
+      "streams": [
+        { "url": "https://play.wisestream.io/metropolitana985sp", "format": "aac 64 kbps", "primary": true, "sourcePage": "https://www.metropolitana.com.br/radios/radio-metropolitana-sao-paulo-ao-vivo" }
+      ],
+      "terms": { "url": "https://www.metropolitana.com.br/privacidade", "status": "nao_confirmado", "notes": "Bloqueado por checkpoint de segurança; não lido." }
+    },
+    {
+      "id": "gazeta",
+      "name": "Gazeta FM",
+      "city": "São Paulo",
+      "frequency": null,
+      "active": false,
+      "inactiveReason": "Termos da Fundação Cásper Líbero (item 4) proíbem sistema automatizado para acessos massificados sem autorização. Aguardando autorização.",
+      "streams": [
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/GAZETA_FMAAC.aac?dist=FCL_SITE", "format": "aac 129 kbps", "primary": true, "sourcePage": "https://gazetafm.com.br/" },
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/GAZETA_FM.mp3?dist=FCL_SITE", "format": "mp3", "primary": false, "sourcePage": "https://gazetafm.com.br/" }
+      ],
+      "terms": { "url": "https://privacidade.fcl.com.br/", "status": "conflito", "notes": "Item 4: veda 'Usar qualquer sistema/aplicação automatizada para realizar consultas, acessos ou qualquer outra operação massificada' sem autorização. Item 6: conteúdo só com autorização prévia." }
+    },
+    {
+      "id": "alpha",
+      "name": "Alpha FM",
+      "city": "São Paulo",
+      "frequency": "101.7",
+      "active": true,
+      "streams": [
+        { "url": "https://ice.fabricahost.com.br/alphafmsp", "format": "aac 48 kbps", "primary": true, "sourcePage": "https://aovivo.alphafm.com.br/" }
+      ],
+      "terms": { "url": null, "status": "nao_confirmado", "notes": "Nenhum termo de uso publicado encontrado." }
+    },
+    {
+      "id": "89fm",
+      "name": "89 FM",
+      "city": "São Paulo",
+      "frequency": "89.1",
+      "active": true,
+      "streams": [
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_89FM_ADP.aac?dist=site-89fm", "format": "aac 129 kbps", "primary": true, "sourcePage": "https://www.radiorock.com.br/" }
+      ],
+      "terms": { "url": "https://www.radiorock.com.br/termos", "status": "uso_pessoal", "notes": "'O uso é pessoal e não comercial, salvo autorização.' v1.1 de 22/11/2026. Sem cláusula sobre automação." }
+    }
+  ]
+}
