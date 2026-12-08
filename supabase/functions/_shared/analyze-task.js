@@ -5,9 +5,16 @@ import { env } from './env.js';
 import { generateJsonRouted, deleteFile, QuotaError } from './gemini.js';
 import { SYSTEM, PROMPT_VERSION, buildParts, responseSchema, toDetections } from './analysis.js';
 import { consolidate } from './consolidate.js';
+import { planWinners } from './winners.js';
 import * as db from './db.js';
 
 const MAX_ATTEMPTS = 3;
+
+/** Pedidos enviados por modelo (o Google conta todos, inclusive novas tentativas e 503) e modelos que o Google deu como sem cota hoje. */
+export const quotaFields = (x) => ({
+  requests: x?.requests && Object.keys(x.requests).length ? x.requests : null,
+  exhausted: x?.exhausted?.length ? x.exhausted : null,
+});
 
 /** Modelos em ordem de preferência, sem os que já gastaram a cota diária (RPD) no dia do Pacífico. */
 export async function availableModels() {
@@ -43,7 +50,8 @@ export async function analyzeTask({ chunk_ids: ids } = {}) {
     const quota = err instanceof QuotaError;
     await db.insert('llm_calls', [{
       model: err.model ?? null, prompt_version: PROMPT_VERSION, chunk_ids: chunkIds, status: quota ? 'quota' : 'error',
-      skipped: err.skipped ?? null, error: String(err?.message ?? err).slice(0, 500),
+      skipped: err.skipped?.length ? err.skipped : null, error: String(err?.message ?? err).slice(0, 500),
+      ...quotaFields(err),
     }]);
     // devolve para nova tentativa (o despachante reenvia) ou desiste e apaga o áudio no Google
     const attempts = Math.max(...chunks.map((c) => c.attempts)) + 1;
@@ -59,7 +67,7 @@ export async function analyzeTask({ chunk_ids: ids } = {}) {
   await db.insert('llm_calls', [{
     model: r.model, prompt_version: PROMPT_VERSION, chunk_ids: chunkIds, status: 'ok', latency_ms: r.latencyMs,
     input_tokens: r.usage.input, audio_tokens: audioTokens, output_tokens: r.usage.output, thinking_tokens: r.usage.thinking,
-    retries: r.retries, skipped: r.skipped.length ? r.skipped : null,
+    retries: r.retries, skipped: r.skipped.length ? r.skipped : null, ...quotaFields(r),
   }]);
 
   const webDelayS = Object.fromEntries(chunks.map((c) => [c.stationId, c.webDelayS]));
@@ -87,10 +95,14 @@ export async function consolidateAll(dets) {
   const recent = await db.select('giveaways', `${inStations}&status=neq.encerrado&last_seen_at=gte.${since}&order=last_seen_at.desc&limit=200`);
   const progRows = await db.select('programs', `${inStations}&select=station_id,name,days,start_time,end_time`);
   const programsOf = (sid) => progRows.filter((p) => p.station_id === sid).map((p) => ({ name: p.name, days: p.days, start: p.start_time.slice(0, 5), end: p.end_time.slice(0, 5) }));
+  const winners = dets.some((d) => d.ganhadores?.length)
+    ? await db.select('winners', `${inStations}&last_seen_at=gte.${new Date(Date.now() - 4 * 3_600_000).toISOString()}&order=last_seen_at.desc&limit=200`).catch(() => [])
+    : [];
   let n = 0;
   for (const d of [...dets].sort((a, b) => String(a.spoken_at).localeCompare(String(b.spoken_at)))) {
     const c = consolidate(d, recent, { programs: programsOf(d.station_id) });
     let giveawayId = c.giveawayId ?? null;
+    let closedPremio = null;
     if (c.action === 'insert') {
       const [g] = await db.insert('giveaways', [c.row], { returning: true });
       giveawayId = g.id;
@@ -99,11 +111,30 @@ export async function consolidateAll(dets) {
       const [g] = await db.update('giveaways', `id=eq.${c.giveawayId}`, c.patch);
       const i = recent.findIndex((x) => x.id === c.giveawayId);
       if (g && i >= 0) recent[i] = g;
+      if (c.action === 'close') closedPremio = g?.premio ?? null;
     }
     await db.update('detections', `id=eq.${d.id}`, { giveaway_id: giveawayId, consolidation: `${c.action}: ${c.reason}` });
     if (c.action !== 'skip') n++;
+    // ganhadores são um extra: uma falha aqui não pode travar a rodada (o trecho ficaria preso e o áudio no Google)
+    if (d.ganhadores?.length) {
+      await saveWinners(d, c.action === 'close' ? { giveawayId, giveawayPremio: closedPremio } : {}, winners).catch((e) => console.error('ganhadores:', e.message));
+    }
   }
   return n;
+}
+
+/** Grava os ganhadores anunciados numa detecção de resultado (novo ou repetição de um já gravado). */
+async function saveWinners(det, closed, recent) {
+  for (const a of planWinners(det, recent, closed)) {
+    if (a.action === 'insert') {
+      const [w] = await db.insert('winners', [a.row], { returning: true });
+      if (w) recent.unshift(w);
+    } else if (a.action === 'update') {
+      const [w] = await db.update('winners', `id=eq.${a.id}`, a.patch);
+      const i = recent.findIndex((x) => x.id === a.id);
+      if (w && i >= 0) recent[i] = w;
+    }
+  }
 }
 
 async function deleteAll(chunks, inIds) {

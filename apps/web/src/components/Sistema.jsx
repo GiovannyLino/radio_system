@@ -20,14 +20,18 @@ function Stat({ label, value, hint }) {
 }
 
 export function Sistema({ stations, chunks, settings, isAdmin, now, reloadSettings }) {
-  const llm = useLive(() => must(supabase.from('llm_calls').select('model,status,latency_ms,audio_tokens,created_at,error,purpose')
+  const llm = useLive(() => must(supabase.from('llm_calls').select('model,status,latency_ms,audio_tokens,created_at,error,purpose,retries,requests,exhausted')
     .gte('created_at', new Date(pacificMidnight(now)).toISOString()).order('created_at', { ascending: false }).limit(2000)), ['llm_calls']);
   const all = llm.data ?? [];
   const calls = all.filter((c) => c.purpose !== 'chat');
   const chats = all.filter((c) => c.purpose === 'chat');
   const ok = calls.filter((c) => c.status === 'ok');
-  // a cota grátis é por modelo: conta tudo o que usou Flash Lite (análise e chat)
-  const quotaUsed = all.filter((c) => c.status === 'ok' && /flash-lite/.test(c.model ?? '')).length;
+  // a cota grátis é por modelo e o Google conta todo pedido (novas tentativas e erros 503 também): mesma conta do banco (llm_calls_today)
+  const lite = (m) => /flash-lite/.test(m ?? '');
+  const quotaUsed = all.reduce((a, c) => a + (c.requests
+    ? Object.entries(c.requests).reduce((s, [m, n]) => s + (lite(m) ? n : 0), 0)
+    : (c.status === 'ok' && lite(c.model) ? 1 + (c.retries ?? 0) : 0)), 0);
+  const exhausted = [...new Set(all.flatMap((c) => c.exhausted ?? []).filter(lite))];
   const tokens = ok.reduce((a, c) => a + (c.audio_tokens ?? 0), 0);
   const lat = ok.length ? Math.round(ok.reduce((a, c) => a + c.latency_ms, 0) / ok.length / 100) / 10 : null;
   const recent = (chunks ?? []).slice(0, 40);
@@ -38,7 +42,8 @@ export function Sistema({ stations, chunks, settings, isAdmin, now, reloadSettin
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Cota Flash Lite hoje" value={`${quotaUsed} / ${QUOTA}`} hint={`${ok.length} análises · ${chats.length} perguntas no chat; zera às 4h/5h de Brasília`} />
+        <Stat label="Cota Flash Lite hoje" value={`${quotaUsed} / ${QUOTA}`}
+          hint={`${quotaUsed} pedidos (com novas tentativas) · ${ok.length} análises · ${chats.length} perguntas no chat; zera às 4h/5h de Brasília${exhausted.length ? ` · sem cota hoje: ${exhausted.map((m) => m.replace('gemini-', '')).join(', ')}` : ''}`} />
         <Stat label="Tokens de áudio hoje" value={tokens.toLocaleString('pt-BR')} hint="~25 tokens por segundo de áudio" />
         <Stat label="Latência média" value={lat === null ? '—' : `${lat} s`} hint="da chamada ao Gemini" />
         <Stat label="Falhas (2 h)" value={`${failed} / ${last2h.length}`} hint="trechos que não foram analisados" />
@@ -46,6 +51,7 @@ export function Sistema({ stations, chunks, settings, isAdmin, now, reloadSettin
 
       <Monitor cfg={cfg} isAdmin={isAdmin} now={now} onChange={reloadSettings} />
       <Uso stations={stations} now={now} />
+      <Armazenamento cfg={settings?.retention} last={settings?.retention_last} now={now} />
       {isAdmin && <Usuarios />}
 
       <section className="card overflow-hidden">
@@ -97,6 +103,40 @@ function Monitor({ cfg, isAdmin, now, onChange }) {
           {on ? <button className="btn-ghost" disabled={busy} onClick={() => set({ enabled: false })}>Pausar</button>
             : <button className="btn-primary" disabled={busy} onClick={() => set({ enabled: true, until: null, phase: 'contínuo' })}>Ligar 24 h</button>}
         </div>
+      )}
+    </section>
+  );
+}
+
+/** Tamanho do banco e a limpeza automática do que é antigo (função retention, todo dia às 04:10). */
+function Armazenamento({ cfg, last, now }) {
+  const usage = useLive(() => must(supabase.rpc('storage_usage')), [], []);
+  const db = usage.data?.db_mb ?? last?.db_mb ?? null;
+  const limit = usage.data?.limit_mb ?? 500;
+  const pct = db === null ? 0 : Math.min(100, Math.round((db / limit) * 100));
+  const days = cfg?.days ?? 30;
+  const n = last?.normal ?? {};
+  const total = (x) => (x ? ['sorteios', 'vencedores', 'trechos', 'deteccoes', 'chamadas', 'avisos'].reduce((a, k) => a + (x[k] ?? 0), 0) : 0);
+  const fmt = (v) => Number(v).toLocaleString('pt-BR');
+  return (
+    <section className="card p-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="text-sm font-semibold">Banco de dados</h2>
+        <span className="text-sm tabular-nums text-ink-300">{db === null ? '—' : `${fmt(db)} MB`} <span className="text-ink-500">de {limit} MB</span></span>
+      </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-800">
+        <div className={`h-full rounded-full ${pct >= 60 ? 'bg-rose' : 'bg-emerald-400'}`} style={{ width: `${Math.max(pct, 1)}%` }} />
+      </div>
+      <p className="mt-2 text-xs text-ink-400">
+        Limpeza automática todo dia às 04:10: apaga o que tem mais de {days} dias
+        (ou mais de {cfg?.days_when_full ?? 7} dias, se o banco passar de {cfg?.max_mb ?? 300} MB).
+      </p>
+      {last?.at && (
+        <p className="mt-1 text-xs text-ink-500">
+          Última: {relative(last.at, now)} · {total(n) + total(last.cheio) ? `${fmt(total(n) + total(last.cheio))} registros apagados` : 'nada antigo para apagar'}
+          {n.trechos ? ` (${fmt(n.trechos)} trechos, ${fmt(n.sorteios ?? 0)} sorteios)` : ''}
+          {last.cheio && ' · banco cheio: guardou só a última semana'}
+        </p>
       )}
     </section>
   );

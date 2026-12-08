@@ -2,6 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeTask } from '../supabase/functions/_shared/analyze-task.js';
 import { serveTask, authorized } from '../supabase/functions/_shared/http.js';
+import { PROMPT_VERSION } from '../supabase/functions/_shared/analysis.js';
 
 const realFetch = globalThis.fetch;
 let calls;
@@ -87,6 +88,46 @@ test('analyze: cota esgotada no 1º modelo → usa o 2º', async () => {
   assert.equal(r.model, 'gemini-3.1-flash-lite');
   const llm = calls.find((c) => c.url.includes('/rest/v1/llm_calls')).body[0];
   assert.equal(llm.skipped[0].model, 'gemini-3.5-flash-lite');
+  // cota do DIA: o modelo sai da fila até a meia-noite do Pacífico; os dois pedidos contam
+  assert.deepEqual(llm.exhausted, ['gemini-3.5-flash-lite']);
+  assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 1, 'gemini-3.1-flash-lite': 1 });
+});
+
+test('analyze: 503 (alta demanda) → 1 nova tentativa e passa para o outro modelo; conta os 3 pedidos', async () => {
+  mockFetch([
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
+    [(m, u) => u.includes('gemini-3.5-flash-lite:generateContent'), { status: 503, body: { error: { code: 503, message: 'This model is currently experiencing high demand.' } } }],
+    [(m, u) => u.includes('gemini-3.1-flash-lite:generateContent'), { body: geminiOk }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('detections', 'POST'), { status: 201 }],
+    [isRest('capture_chunks', 'PATCH'), { body: [chunkRow] }],
+    [(m) => m === 'DELETE', { body: {} }],
+  ]);
+  const r = await analyzeTask({ chunk_ids: [7] });
+  assert.equal(r.ok, true);
+  assert.equal(r.model, 'gemini-3.1-flash-lite');
+  const llm = calls.find((c) => c.url.includes('/rest/v1/llm_calls')).body[0];
+  assert.equal(llm.status, 'ok');
+  assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 2, 'gemini-3.1-flash-lite': 1 });
+  assert.equal(llm.exhausted, null); // sobrecarga não é falta de cota
+});
+
+test('analyze: 503 em todos os modelos → erro (trecho volta para nova tentativa), com os pedidos contados', async () => {
+  mockFetch([
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
+    [(m, u) => u.includes(':generateContent'), { status: 503, body: { error: { code: 503, message: 'high demand' } } }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('capture_chunks', 'PATCH'), { body: [chunkRow] }],
+  ]);
+  const r = await analyzeTask({ chunk_ids: [7] });
+  assert.equal(r.ok, false);
+  const llm = calls.find((c) => c.url.includes('/rest/v1/llm_calls')).body[0];
+  assert.equal(llm.status, 'error');
+  assert.equal(llm.model, 'gemini-3.1-flash-lite');
+  assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 2, 'gemini-3.1-flash-lite': 2 });
+  assert.equal(calls.find((c) => c.method === 'PATCH').body.status, 'uploaded');
 });
 
 test('analyze: erro do Gemini devolve o trecho para nova tentativa (attempts+1)', async () => {
@@ -153,4 +194,82 @@ test('analyze: detecção nova vira sorteio consolidado com janela resolvida', a
   const link = calls.find((c) => c.method === 'PATCH' && c.url.includes('/detections')).body;
   assert.equal(link.giveaway_id, 9);
   assert.match(link.consolidation, /^insert/);
+});
+
+test('analyze: resultado com ganhador encerra o sorteio e grava o vencedor ligado a ele', async () => {
+  const ativo = {
+    id: 9, station_id: 'mix', kind: 'radio', status: 'ativo', premio: 'par de ingressos do J Quest', programa: null, precision: 'desconhecida',
+    start_at: null, end_at: null, first_seen_at: '2026-12-07T17:00:00.000Z', last_seen_at: '2026-12-07T17:30:00.000Z', mentions: 1, confidence: 0.9,
+  };
+  const resultado = {
+    categoria: 'resultado_ou_passado', programa: 'Mix Tudo', premio: 'ingressos do J Quest',
+    tempo: { tipo: 'nao_dito', expressao: null, minutos: null, dia: null, periodo: null, horario: null, gatilho: null },
+    como_participar: { canal: null, contato: null, palavra_chave: null, instrucao: null }, prazo_inscricao: null, regras_citadas: null,
+    ganhadores: [{ nome: 'Carlos Henrique', local: 'Vila Mariana', detalhe: 'ligou pelo WhatsApp' }],
+    evidencia: 'parabéns ao Carlos Henrique, da Vila Mariana, que ganhou os ingressos do J Quest', inicio: '00:10', confianca: 0.95,
+  };
+  const gemini = structuredClone(geminiOk);
+  gemini.candidates[0].content.parts[0].text = JSON.stringify({ trechos: [{ trecho: 1, eventos: [resultado] }] });
+  const saved = [];
+  mockFetch([
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
+    [(m, u) => u.includes(':generateContent'), { body: gemini }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('detections', 'POST'), (init) => ({ status: 201, body: JSON.parse(init.body).map((d, i) => ({ id: 200 + i, ...d })) })],
+    [isRest('giveaways', 'GET'), { body: [ativo] }],
+    [isRest('programs', 'GET'), { body: [] }],
+    [isRest('winners', 'GET'), { body: [] }],
+    [isRest('giveaways', 'PATCH'), (init) => ({ body: [{ ...ativo, ...JSON.parse(init.body) }] })],
+    [isRest('winners', 'POST'), (init) => { const row = JSON.parse(init.body)[0]; saved.push(row); return { status: 201, body: [{ id: 1, ...row }] }; }],
+    [isRest('detections', 'PATCH'), { body: [{}] }],
+    [isRest('capture_chunks', 'PATCH'), { body: [chunkRow] }],
+    [(m) => m === 'DELETE', { body: {} }],
+  ]);
+  const r = await analyzeTask({ chunk_ids: [7] });
+  assert.equal(r.ok, true);
+  const det = calls.find((c) => c.method === 'POST' && c.url.includes('/detections')).body[0];
+  assert.equal(det.prompt_version, PROMPT_VERSION);
+  assert.deepEqual(det.ganhadores, resultado.ganhadores);
+  const closed = calls.find((c) => c.method === 'PATCH' && c.url.includes('/giveaways')).body;
+  assert.equal(closed.status, 'encerrado');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].nome, 'Carlos Henrique');
+  assert.equal(saved[0].local, 'Vila Mariana');
+  assert.equal(saved[0].premio, 'ingressos do J Quest');
+  assert.equal(saved[0].station_id, 'mix');
+  assert.equal(saved[0].giveaway_id, 9);
+  assert.equal(saved[0].detection_id, 200);
+  assert.equal(saved[0].announced_at, '2026-12-07T18:00:10.000Z');
+});
+
+test('analyze: falha ao gravar o vencedor não trava a rodada', async () => {
+  const gemini = structuredClone(geminiOk);
+  const ev = JSON.parse(gemini.candidates[0].content.parts[0].text);
+  ev.trechos[0].eventos[0] = { ...ev.trechos[0].eventos[0], categoria: 'resultado_ou_passado', ganhadores: [{ nome: 'Ana', local: null, detalhe: null }] };
+  gemini.candidates[0].content.parts[0].text = JSON.stringify(ev);
+  mockFetch([
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
+    [(m, u) => u.includes(':generateContent'), { body: gemini }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('detections', 'POST'), (init) => ({ status: 201, body: JSON.parse(init.body).map((d, i) => ({ id: 300 + i, ...d })) })],
+    [isRest('giveaways', 'GET'), { body: [] }],
+    [isRest('programs', 'GET'), { body: [] }],
+    [isRest('winners', 'GET'), { status: 404, body: { message: 'relation "winners" does not exist' } }],
+    [isRest('winners', 'POST'), { status: 404, body: { message: 'relation "winners" does not exist' } }],
+    [isRest('detections', 'PATCH'), { body: [{}] }],
+    [isRest('capture_chunks', 'PATCH'), { body: [chunkRow] }],
+    [(m) => m === 'DELETE', { body: {} }],
+  ]);
+  const realError = console.error;
+  console.error = () => {};
+  try {
+    const r = await analyzeTask({ chunk_ids: [7] });
+    assert.equal(r.ok, true);
+    assert.equal(calls.filter((c) => c.method === 'PATCH' && c.url.includes('/capture_chunks'))[0].body.status, 'analyzed');
+    assert.ok(calls.some((c) => c.method === 'DELETE'));
+  } finally {
+    console.error = realError;
+  }
 });

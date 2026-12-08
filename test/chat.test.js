@@ -24,9 +24,10 @@ const giveaways = [{
   condition: null, last_seen_at: '2026-12-07T20:02:00Z', mentions: 2, evidence: 'amanhã nesse mesmo horário a gente sorteia os ingressos',
 }];
 
-function dbRoutes({ used = [], recent = [], gs = giveaways } = {}) {
+function dbRoutes({ used = [], recent = [], gs = giveaways, ws = [] } = {}) {
   return [
     [isRest('rpc/llm_calls_today', 'POST'), { body: used }],
+    [isRest('winners', 'GET'), { body: ws }],
     [(m, u) => m === 'GET' && u.includes('/rest/v1/llm_calls?purpose=eq.chat'), { body: recent }],
     [isRest('stations', 'GET'), { body: stations }],
     [isRest('giveaways', 'GET'), { body: gs }],
@@ -150,4 +151,20 @@ test('serveApi: CORS só para o site, exige login e bloqueia conta não aprovada
   const ok = await handler(req('bom'));
   assert.equal(ok.status, 200);
   assert.deepEqual(await ok.json(), { answer: 'ok' });
+});
+
+test('chat: ganhadores anunciados entram nos DADOS (só os não ocultos, dos últimos 7 dias)', async () => {
+  const ws = [
+    { station_id: 'mix', nome: 'Carlos Henrique', local: 'Vila Mariana', detalhe: 'ligou pelo WhatsApp', premio: 'ingressos do J Quest', announced_at: '2026-12-07T20:30:00Z', mentions: 2 },
+    { station_id: 'alpha', nome: null, local: null, detalhe: null, premio: 'panetone', announced_at: '2026-12-06T13:00:00Z', mentions: 1 },
+  ];
+  const calls = mockFetch(dbRoutes({ ws }));
+  const ctx = await buildContext(NOW);
+  const sec = ctx.split('\nGANHADORES ANUNCIADOS')[1];
+  assert.match(sec, /Mix FM: Carlos Henrique \(Vila Mariana\) ganhou ingressos do J Quest \| ligou pelo WhatsApp \| anunciado: hoje 17:30 \(citado 2×\)/);
+  assert.match(sec, /Alpha FM: nome não dito ganhou panetone \| anunciado: ontem 10:00/);
+  const q = calls.find((c) => c.url.includes('/rest/v1/winners')).url;
+  assert.match(q, /hidden=eq\.false/);
+  mockFetch(dbRoutes());
+  assert.match(await buildContext(NOW), /GANHADORES ANUNCIADOS[^\n]*\n\(nenhum\)/);
 });

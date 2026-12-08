@@ -334,6 +334,9 @@ O código da v2 que só servia para o PC será removido quando você aprovar a v
 | Acesso | Login com e-mail e aprovação | **+ Convidado** (usuário anônimo do Supabase): lê tudo, usa chat e avisos, não vê a aba Sistema | Pedido seu. |
 | Chat | Fase 5 | **No ar.** Flash Lite primeiro, só com a cota que sobra depois de reservar a análise do dia; depois 3.8 Flash, 4 Hydrogen e Gemma. Limite de 20 perguntas/h (convidado) e 40/h (conta). Grava só metadados, nunca a pergunta. | Pedido seu. |
 | Transcrição de avaliação | Apagar ao fim da Fase 0 | Apagada (21 registros) e gravação desligada | LGPD. |
+| Vencedores (08/12) | Nome de ouvinte nunca guardado | **Aba Vencedores**: nome e bairro/cidade do **ganhador anunciado no ar**, prêmio e rádio. Só entra quem tem nome e prêmio, e só se o resultado encerrou um sorteio anunciado ou a frase diz que a pessoa ganhou. Outros ouvintes continuam [ouvinte]; telefone, CPF, endereço e e-mail nunca (o código apaga o que escapar). 30 dias; o admin oculta ou apaga. | Pedido seu. |
+| Retenção (08/12) | Evidências até o fim + 30 dias | **Limpeza automática** às 04:10: apaga sorteios, vencedores, trechos, detecções, chamadas e avisos com mais de 30 dias (7 dias se o banco passar de 300 MB; `settings.retention`). Histórico do pg_cron: 3 dias. Uso do banco na aba Sistema. | Antes, sorteios e o histórico do pg_cron nunca saíam; em meses encheria os 500 MB. Em 08/12: 18 MB. |
+| Cota do Gemini (08/12) | Contar chamadas por modelo | Conta **cada pedido** (novas tentativas e 503 também) e tira do dia o modelo que o Google der como sem cota. 503 ("alta demanda"): 1 nova tentativa e depois o outro modelo. | Em 08/12 o Google esgotou o 3.5 Flash Lite com 289 sucessos registrados. |
 
 **Em aberto:**
 - Egress do Supabase: confira em Usage → Egress (ver relatório da Fase 0).

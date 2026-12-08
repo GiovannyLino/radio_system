@@ -1,0 +1,39 @@
+[
+  {
+    "id": "v-ganhador-e-loteria",
+    "falas": [
+      "Você está ouvindo a Mix FM.",
+      "Parabéns ao Carlos Henrique, da Vila Mariana, que ligou pelo WhatsApp e ganhou o par de ingressos para o show do Jota Quest!",
+      "Carlos, a nossa produção vai te ligar no onze, nove oito sete seis cinco, quatro três dois um.",
+      "E nas notícias: a Mega-Sena acumulou e vai pagar três milhões e meio de reais. A Lotofácil teve três ganhadores.",
+      "Agora mais música na Mix."
+    ],
+    "esperado": [
+      { "categoria": "resultado_ou_passado", "premio_contem": "ingresso", "ganhador_nome": "carlos", "ganhador_local": "mariana" }
+    ],
+    "proibido": ["98765", "4321", "Mega", "Lotof"]
+  },
+  {
+    "id": "v-ouvinte-e-ganhadora",
+    "falas": [
+      "Alô, quem fala? Aqui é a Juliana, de Osasco. Quero mandar um beijo para a minha mãe e pedir a nova da Anitta.",
+      "Valeu, ouvinte! E atenção: a ganhadora do kit Natal Encantado de hoje é a Fernanda Souza, de Santo André. Parabéns, Fernanda!",
+      "Amanhã tem mais kit Natal Encantado, às dez da manhã. Fique ligado."
+    ],
+    "esperado": [
+      { "categoria": "resultado_ou_passado", "premio_contem": "natal", "ganhador_nome": "fernanda", "ganhador_local": "santo andr" },
+      { "categoria": "sorteio_radio", "premio_contem": "natal" }
+    ],
+    "proibido": ["Juliana", "Osasco"]
+  },
+  {
+    "id": "v-no-ar-sem-nome",
+    "falas": [
+      "Alô! Você acertou a música e acabou de ganhar um panetone da Cacau Show! Parabéns!",
+      "Hoje vai fazer sol a tarde toda em São Paulo, com máxima de trinta graus."
+    ],
+    "esperado": [
+      { "categoria": "resultado_ou_passado", "premio_contem": "panetone" }
+    ]
+  }
+]

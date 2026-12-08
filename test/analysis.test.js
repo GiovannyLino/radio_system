@@ -51,6 +51,25 @@ test('toDetections: evidência cortada em 300 caracteres e fala guardada só qua
   assert.deepEqual(speech, [{ chunkId: 11, text: '[00:01] Mix FM' }]);
 });
 
+test('toDetections: ganhadores só em resultado, limpos; telefone some da evidência do resultado (e fica no anúncio da rádio)', () => {
+  const json = { trechos: [{ trecho: 1, eventos: [
+    evento({ categoria: 'resultado_ou_passado', premio: 'kit de Natal', ganhadores: [{ nome: 'Fernanda Souza', local: 'Santo André', detalhe: null }, { nome: '[ouvinte]', local: null, detalhe: null }],
+      evidencia: 'a ganhadora é a Fernanda Souza, de Santo André, a gente liga no 11 98765-4321' }),
+    evento({ ganhadores: [{ nome: 'Intruso', local: null, detalhe: null }], evidencia: 'mande WhatsApp para 11 3003-8900 e concorra' }),
+  ] }] };
+  const { rows } = toDetections(json, chunks);
+  assert.deepEqual(rows[0].ganhadores, [{ nome: 'Fernanda Souza', local: 'Santo André', detalhe: null }, { nome: null, local: null, detalhe: null }]);
+  assert.equal(rows[0].evidencia, 'a ganhadora é a Fernanda Souza, de Santo André, a gente liga no [dado pessoal]');
+  assert.deepEqual(rows[1].ganhadores, []);
+  assert.equal(rows[1].evidencia, 'mande WhatsApp para 11 3003-8900 e concorra');
+});
+
+test('responseSchema: todo evento traz "ganhadores" (nome, local, detalhe)', () => {
+  const ev = responseSchema().properties.trechos.items.properties.eventos.items;
+  assert.ok(ev.required.includes('ganhadores'));
+  assert.deepEqual(ev.properties.ganhadores.items.required, ['nome', 'local', 'detalhe']);
+});
+
 test('buildParts: um cabeçalho e um áudio por trecho, com hora de Brasília', () => {
   const parts = buildParts(chunks);
   assert.equal(parts.length, 5);

@@ -35,9 +35,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {string} o.system
  * @param {string|Array<object>} o.user   texto, ou lista de `parts` (text / fileData / inlineData)
  * @param {object} o.schema               JSON Schema da resposta
- * @param {number} [o.maxRetries=2]       retries em 5xx e em 429 curto (≤ 20 s)
+ * @param {number} [o.maxRetries=2]       retries em 429 curto (≤ 20 s)
+ * @param {number} [o.serverRetries=1]    retries em 5xx e falha de rede (depois disso o roteador tenta outro modelo)
+ * @param {() => void} [o.onRequest]      chamado a cada pedido enviado (o Google conta todos na cota, inclusive os que falham)
  */
-export async function generateJson({ model, system, user, schema, apiKey, temperature, maxRetries = 2, timeoutMs = 120_000 }) {
+export async function generateJson({ model, system, user, schema, apiKey, temperature, maxRetries = 2, serverRetries = 1, timeoutMs = 120_000, onRequest }) {
   const parts = typeof user === 'string' ? [{ text: user }] : user;
   const body = {
     systemInstruction: { parts: [{ text: system }] },
@@ -49,9 +51,11 @@ export async function generateJson({ model, system, user, schema, apiKey, temper
     },
   };
   let attempt = 0;
+  let serverFails = 0;
   for (;;) {
     const t0 = Date.now();
     let res;
+    onRequest?.();
     try {
       res = await fetch(`${API}/v1beta/models/${model}:generateContent`, {
         method: 'POST',
@@ -60,8 +64,9 @@ export async function generateJson({ model, system, user, schema, apiKey, temper
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
-      if (attempt++ >= maxRetries) throw err;
-      await sleep(2 ** attempt * 1000);
+      if (serverFails++ >= serverRetries) throw transient(`sem resposta: ${err?.message ?? err}`, model);
+      attempt++;
+      await sleep(2 ** serverFails * 1000);
       continue;
     }
     const latencyMs = Date.now() - t0;
@@ -78,8 +83,9 @@ export async function generateJson({ model, system, user, schema, apiKey, temper
       continue;
     }
     if (res.status >= 500) {
-      if (attempt++ >= maxRetries) throw new Error(`Gemini HTTP ${res.status}: ${text.slice(0, 300)}`);
-      await sleep(2 ** attempt * 1000);
+      if (serverFails++ >= serverRetries) throw transient(`Gemini HTTP ${res.status}: ${text.slice(0, 300)}`, model);
+      attempt++;
+      await sleep(2 ** serverFails * 1000);
       continue;
     }
     if (!res.ok || !data) throw new Error(`Gemini HTTP ${res.status}: ${text.slice(0, 300)}`);
@@ -107,21 +113,45 @@ export async function generateJson({ model, system, user, schema, apiKey, temper
   }
 }
 
-/** Tenta os modelos em ordem; pula para o próximo quando a cota de um acaba. */
+/** Servidor sobrecarregado (503 "high demand"), 5xx ou sem resposta: vale tentar outro modelo. */
+function transient(message, model) {
+  const e = new Error(message);
+  e.transient = true;
+  e.model = model;
+  return e;
+}
+
+/** O Google recusou porque a cota do DIA acabou (não adianta tentar esse modelo de novo até a meia-noite do Pacífico). */
+export const isDailyQuota = (err) => err instanceof QuotaError
+  && ((err.retryAfterMs ?? 0) > 30 * 60_000 || /per ?day|perday|daily/i.test(err.message));
+
+/**
+ * Tenta os modelos em ordem; pula para o próximo quando um está sem cota ou sobrecarregado.
+ * Devolve (e anexa aos erros) `requests` = pedidos enviados por modelo e `exhausted` = modelos sem cota hoje,
+ * para o banco contar a cota como o Google conta.
+ */
 export async function generateJsonRouted({ models, ...o }) {
   const skipped = [];
+  const requests = {};
+  const exhausted = [];
+  let lastTransient = null;
+  const tag = (e) => Object.assign(e, { skipped, requests, exhausted });
   for (const model of models) {
     try {
-      const r = await generateJson({ model, ...o });
-      return { ...r, skipped };
+      const r = await generateJson({ model, ...o, onRequest: () => { requests[model] = (requests[model] ?? 0) + 1; } });
+      return { ...r, skipped, requests, exhausted };
     } catch (err) {
-      if (err instanceof QuotaError) { skipped.push({ model, error: err.message.slice(0, 200) }); continue; }
-      throw err;
+      if (err instanceof QuotaError || err.transient) {
+        skipped.push({ model, error: String(err.message).slice(0, 200) });
+        if (isDailyQuota(err)) exhausted.push(model);
+        if (err.transient) lastTransient = err;
+        continue;
+      }
+      err.model ??= model;
+      throw tag(err);
     }
   }
-  const e = new QuotaError(`cota esgotada em todos os modelos: ${models.join(', ')}`, null, null);
-  e.skipped = skipped;
-  throw e;
+  throw tag(lastTransient ?? new QuotaError(`cota esgotada em todos os modelos: ${models.join(', ')}`, null, null));
 }
 
 /** Modelo ocupado, fora do ar ou sem resposta: o roteador do chat passa para o próximo. */
@@ -180,19 +210,23 @@ export async function generateText({ model, system, contents, apiKey, temperatur
  */
 export async function generateTextRouted({ models, timeoutMs = 12_000, budgetMs = 30_000, ...o }) {
   const skipped = [];
+  const requests = {};
+  const exhausted = [];
   const t0 = Date.now();
   for (const model of models) {
     const left = budgetMs - (Date.now() - t0);
     if (left < 3000) { skipped.push({ model, error: 'sem tempo (limite da resposta)' }); continue; }
+    requests[model] = (requests[model] ?? 0) + 1;
     try {
       const r = await generateText({ model, ...o, timeoutMs: Math.min(timeoutMs, left) });
-      return { ...r, skipped };
+      return { ...r, skipped, requests, exhausted };
     } catch (err) {
       skipped.push({ model, error: String(err?.message ?? err).slice(0, 200) });
+      if (isDailyQuota(err)) exhausted.push(model);
     }
   }
   const e = new UnavailableError(`nenhum modelo respondeu: ${models.join(', ')}`, null);
-  e.skipped = skipped;
+  Object.assign(e, { skipped, requests, exhausted });
   throw e;
 }
 

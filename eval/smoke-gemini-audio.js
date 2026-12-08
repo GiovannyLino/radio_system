@@ -46,7 +46,7 @@ try {
   const { rows, speech } = toDetections(r.json, chunks);
   for (const s of speech) console.log(`\nfala (trecho ${s.chunkId}):\n${s.text}`);
   console.log('\nDetecções:');
-  for (const d of rows) console.log(` [trecho ${d.chunk_id} @ ${d.offset_s}s] ${d.categoria} | prêmio: ${d.premio} | tempo: ${d.tempo?.tipo} "${d.tempo?.expressao}" min=${d.tempo?.minutos} | canal: ${d.como_participar?.canal} palavra: ${d.como_participar?.palavra_chave} | conf ${d.confianca}\n   "${d.evidencia}"`);
+  for (const d of rows) console.log(` [trecho ${d.chunk_id} @ ${d.offset_s}s] ${d.categoria} | prêmio: ${d.premio} | tempo: ${d.tempo?.tipo} "${d.tempo?.expressao}" min=${d.tempo?.minutos} | canal: ${d.como_participar?.canal} palavra: ${d.como_participar?.palavra_chave} | conf ${d.confianca}\n   "${d.evidencia}"${d.ganhadores?.length ? `\n   ganhadores: ${JSON.stringify(d.ganhadores)}` : ''}`);
 
   // confere com o esperado
   let ok = 0; let total = 0;
@@ -58,9 +58,20 @@ try {
         && (!e.minutos || d.tempo?.minutos === e.minutos)
         && (!e.premio_contem || (d.premio ?? '').toLowerCase().includes(e.premio_contem))
         && (!e.canal || d.como_participar?.canal === e.canal)
-        && (!e.palavra_chave || (d.como_participar?.palavra_chave ?? '').toUpperCase().includes(e.palavra_chave)));
+        && (!e.palavra_chave || (d.como_participar?.palavra_chave ?? '').toUpperCase().includes(e.palavra_chave))
+        && (!e.ganhador_nome || (d.ganhadores ?? []).some((w) => (w.nome ?? '').toLowerCase().includes(e.ganhador_nome)))
+        && (!e.ganhador_local || (d.ganhadores ?? []).some((w) => (w.local ?? '').toLowerCase().includes(e.ganhador_local))));
       console.log(`${hit ? 'OK  ' : 'FALHOU'} ${c.id}: ${JSON.stringify(e)}`);
       if (hit) ok++;
+    }
+    // o que não pode ser guardado (ouvinte que não ganhou, telefone, loteria): confere o que seria gravado e o que o modelo devolveu
+    for (const bad of c.proibido ?? []) {
+      total++;
+      const saved = JSON.stringify(rows.filter((d) => d.chunk_id === i + 1)).toLowerCase();
+      const raw = JSON.stringify((r.json?.trechos ?? []).find((t) => t.trecho === i + 1)?.eventos ?? []).toLowerCase();
+      const clean = !saved.includes(bad.toLowerCase());
+      console.log(`${clean ? 'OK  ' : 'FALHOU'} ${c.id}: sem "${bad}" no que é gravado${clean && raw.includes(bad.toLowerCase()) ? ' (o modelo devolveu; o código apagou)' : ''}`);
+      if (clean) ok++;
     }
   });
   const extras = rows.length - ok;

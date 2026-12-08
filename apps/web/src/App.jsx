@@ -9,10 +9,12 @@ import { Radios } from './components/Radios.jsx';
 import { Sistema } from './components/Sistema.jsx';
 import { Chat } from './components/Chat.jsx';
 import { Avisos, usePush } from './components/Avisos.jsx';
+import { Vencedores } from './components/Vencedores.jsx';
 
 const TABS = [
   ['agora', 'Agora'],
   ['agenda', 'Agenda'],
+  ['vencedores', 'Vencedores'],
   ['chat', 'Perguntar'],
   ['radios', 'Rádios'],
   ['sistema', 'Sistema', 'member'],
@@ -77,6 +79,8 @@ function Shell({ profile, guest, onLogin }) {
   }, ['stations']);
   const giveaways = useLive(() => must(supabase.from('giveaways').select('*')
     .gte('last_seen_at', new Date(Date.now() - 7 * 86_400_000).toISOString()).order('last_seen_at', { ascending: false }).limit(300)), ['giveaways']);
+  const winners = useLive(() => must(supabase.from('winners').select('*')
+    .gte('announced_at', new Date(Date.now() - 30 * 86_400_000).toISOString()).order('announced_at', { ascending: false }).limit(300)), ['winners']);
   const chunks = useLive(() => must(supabase.from('capture_chunks')
     .select('id,station_id,round_start,status,audio_s,burst_s,wall_ms,reconnects,error')
     .gte('round_start', new Date(Date.now() - 3 * 3_600_000).toISOString()).order('round_start', { ascending: false }).limit(500)), ['capture_chunks']);
@@ -122,11 +126,11 @@ function Shell({ profile, guest, onLogin }) {
       </header>
 
       <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-ink-800 bg-ink-950/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur sm:static sm:mb-6 sm:border-0 sm:bg-transparent sm:px-0">
-        <ul className="mx-auto flex max-w-3xl gap-1 sm:rounded-2xl sm:bg-ink-900 sm:p-1">
+        <ul className="mx-auto flex max-w-3xl gap-0.5 sm:gap-1 sm:rounded-2xl sm:bg-ink-900 sm:p-1">
           {tabs.map(([id, label]) => (
-            <li key={id} className="flex-1">
+            <li key={id} className="flex-auto">
               <button onClick={() => setTab(id)}
-                className={`w-full rounded-xl py-3 text-[13px] font-medium sm:py-2 sm:text-sm ${tab === id ? 'text-sun sm:bg-ink-800 sm:text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}>{label}</button>
+                className={`w-full whitespace-nowrap rounded-xl px-0.5 py-3 text-[12px] font-medium tracking-tight sm:px-1 sm:py-2 sm:text-sm sm:tracking-normal ${tab === id ? 'text-sun sm:bg-ink-800 sm:text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}>{label}</button>
             </li>
           ))}
         </ul>
@@ -143,6 +147,7 @@ function Shell({ profile, guest, onLogin }) {
       {(giveaways.error || stations.error) && <p className="card mb-4 p-3 text-sm text-rose">Erro ao carregar: {(giveaways.error ?? stations.error).message}</p>}
       {tab === 'agora' && <Feed giveaways={giveaways.data} stations={s} now={now} />}
       {tab === 'agenda' && <Agenda giveaways={giveaways.data} stations={s} now={now} />}
+      {tab === 'vencedores' && <Vencedores winners={winners.data} error={winners.error} giveaways={giveaways.data} stations={s} now={now} isAdmin={isAdmin} onChange={winners.reload} />}
       {tab === 'chat' && <Chat />}
       {tab === 'radios' && <Radios stations={s} chunks={chunks.data} now={now} />}
       {tab === 'sistema' && member && <Sistema stations={s} chunks={chunks.data} settings={settings.data} isAdmin={isAdmin} now={now} reloadSettings={settings.reload} />}
