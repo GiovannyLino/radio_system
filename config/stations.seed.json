@@ -110,6 +110,17 @@
         { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_89FM_ADP.aac?dist=site-89fm", "format": "aac 129 kbps", "primary": true, "sourcePage": "https://www.radiorock.com.br/" }
       ],
       "terms": { "url": "https://www.radiorock.com.br/termos", "status": "uso_pessoal", "notes": "'O uso é pessoal e não comercial, salvo autorização.' v1.1 de 22/11/2026. Sem cláusula sobre automação." }
+    },
+    {
+      "id": "massa",
+      "name": "Massa FM",
+      "city": "São Paulo",
+      "frequency": "92.9",
+      "active": true,
+      "streams": [
+        { "url": "https://live.virtualcast.com.br/massasaopaulo", "format": "mp3 128 kbps", "primary": true, "sourcePage": "https://massa.com.br/massa-fm-sao-paulo/ (player <audio id=radioPlayer>; verificado em 07/12/2026)" }
+      ],
+      "terms": { "url": "https://massa.com.br/termos-de-uso/", "status": "uso_pessoal", "notes": "Licença só para 'visualização transitória pessoal e não comercial'; veda copiar, uso comercial, exibição pública e espelhar os materiais. Sem cláusula sobre acesso automatizado. Lido em 07/12/2026." }
     }
   ]
 }

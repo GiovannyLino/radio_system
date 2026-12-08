@@ -135,13 +135,15 @@ Sem mudança desde a v2. Gazeta e Disney estão **desativadas** até haver autor
 | Gazeta FM | `https://playerservices.streamtheworld.com/api/livestream-redirect/GAZETA_FMAAC.aac?dist=FCL_SITE` | AAC, 129 kbps | **não** |
 | Alpha FM (SP) | `https://ice.fabricahost.com.br/alphafmsp` | AAC, 48 kbps | sim |
 | 89 FM (SP) | `https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_89FM_ADP.aac?dist=site-89fm` | AAC, 129 kbps | sim |
+| Massa FM (SP, 92.9) — incluída em 07/12/2026 a pedido | `https://live.virtualcast.com.br/massasaopaulo` (player de massa.com.br/massa-fm-sao-paulo) | MP3, 128 kbps | sim |
 
 ## 4. Termos de uso das rádios
 
-Sem mudança desde a v2:
+Sem mudança desde a v2, mais a Massa:
 - **Gazeta:** proíbe acesso automatizado sem autorização (verificado).
 - **Disney:** proibição provável.
 - **Jovem Pan e 89 FM:** uso pessoal, sem reprodução.
+- **Massa FM:** licença só para uso pessoal e não comercial; veda copiar, exibir em público e espelhar. Nada sobre acesso automatizado (lido em 07/12/2026). O servidor do stream recusa clientes genéricos (406), mas aceita o Radar identificado pelo próprio nome.
 - **Demais:** termos não confirmados.
 
 Proposta mantida: uso pessoal, sem redistribuir, só trechos curtos de evidência.
