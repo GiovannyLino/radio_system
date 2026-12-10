@@ -35,5 +35,39 @@
     "esperado": [
       { "categoria": "resultado_ou_passado", "premio_contem": "panetone" }
     ]
+  },
+  {
+    "id": "v-kiss-ficou-para",
+    "falas": [
+      "Kiss FM, vinte e cinco anos sem deixar o rock sair de você.",
+      "O Kit da Kiss de hoje ficou para Helena Campos. A partir de amanhã, Helena, você tem cinco dias úteis para passar aqui na rádio e retirar.",
+      "E amanhã tem mais Kit da Kiss: manda o seu nome completo e o seu bairro no WhatsApp da rádio e concorra."
+    ],
+    "esperado": [
+      { "categoria": "resultado_ou_passado", "premio_contem": "kit", "ganhador_nome": "helena" },
+      { "categoria": "sorteio_radio", "premio_contem": "kit" }
+    ]
+  },
+  {
+    "id": "v-metropolitana-levou",
+    "falas": [
+      "Mandou noventa e nove abastece Metropolitana, se deu bem. Rodrigo Pereira levou o cupom de quatrocentos reais. A produção vai entrar em contato com você, Rodrigão.",
+      "Motoristas cadastrados na plataforma noventa e nove concorrem: manda noventa e nove abastece Metropolitana no WhatsApp da rádio."
+    ],
+    "esperado": [
+      { "categoria": "resultado_ou_passado", "premio_contem": "cupom", "ganhador_nome": "rodrigo" }
+    ]
+  },
+  {
+    "id": "v-saiu-para-e-levando",
+    "falas": [
+      "O par de ingressos para o show do Jão saiu para o Anderson Soares da Silva.",
+      "Ana Paula Almeida, do Nascimento: você está levando o panetone delicioso da rádio. Parabéns!",
+      "Agora vamos de música."
+    ],
+    "esperado": [
+      { "categoria": "resultado_ou_passado", "premio_contem": "ingresso", "ganhador_nome": "anderson" },
+      { "categoria": "resultado_ou_passado", "premio_contem": "panetone", "ganhador_nome": "ana paula" }
+    ]
   }
 ]

@@ -243,6 +243,47 @@ test('analyze: resultado com ganhador encerra o sorteio e grava o vencedor ligad
   assert.equal(saved[0].announced_at, '2026-12-07T18:00:10.000Z');
 });
 
+test('analyze: ganhador anunciado como publicidade (Kiss, 10/12) vira vencedor em vez de menção do sorteio', async () => {
+  const kit = {
+    id: 2258, station_id: 'mix', kind: 'publicidade', status: 'ativo', premio: 'kit da Kiss', programa: null, precision: 'desconhecida',
+    start_at: null, end_at: null, first_seen_at: '2026-12-07T17:00:00.000Z', last_seen_at: '2026-12-07T17:30:00.000Z', mentions: 1, confidence: 0.9,
+  };
+  const anuncio = {
+    categoria: 'publicidade_com_sorteio', programa: null, premio: 'Kit da Kiss',
+    tempo: { tipo: 'nao_dito', expressao: null, minutos: null, dia: null, periodo: null, horario: null, gatilho: null },
+    como_participar: { canal: null, contato: null, palavra_chave: null, instrucao: null }, prazo_inscricao: null, regras_citadas: null,
+    ganhadores: [{ nome: 'Helena Campos', local: null, detalhe: null }],
+    evidencia: 'Kit da Kiss ficou para Helena Campos. A partir de amanhã, Helena, você tem cinco dias úteis para passar aqui', inicio: '00:04', confianca: 1,
+  };
+  const gemini = structuredClone(geminiOk);
+  gemini.candidates[0].content.parts[0].text = JSON.stringify({ trechos: [{ trecho: 1, eventos: [anuncio] }] });
+  const saved = [];
+  mockFetch([
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
+    [(m, u) => u.includes(':generateContent'), { body: gemini }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('detections', 'POST'), (init) => ({ status: 201, body: JSON.parse(init.body).map((d, i) => ({ id: 3049 + i, ...d })) })],
+    [isRest('giveaways', 'GET'), { body: [kit] }],
+    [isRest('programs', 'GET'), { body: [] }],
+    [isRest('winners', 'GET'), { body: [] }],
+    [isRest('winners', 'POST'), (init) => { const row = JSON.parse(init.body)[0]; saved.push(row); return { status: 201, body: [{ id: 1, ...row }] }; }],
+    [isRest('detections', 'PATCH'), { body: [{}] }],
+    [isRest('capture_chunks', 'PATCH'), { body: [chunkRow] }],
+    [(m) => m === 'DELETE', { body: {} }],
+  ]);
+  const r = await analyzeTask({ chunk_ids: [7] });
+  assert.equal(r.ok, true);
+  const det = calls.find((c) => c.method === 'POST' && c.url.includes('/detections')).body[0];
+  assert.equal(det.categoria, 'resultado_ou_passado');
+  // não reforça o sorteio como se fosse mais uma chamada
+  assert.ok(!calls.some((c) => c.method === 'PATCH' && c.url.includes('/giveaways')));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].nome, 'Helena Campos');
+  assert.equal(saved[0].premio, 'Kit da Kiss');
+  assert.equal(saved[0].detection_id, 3049);
+});
+
 test('analyze: falha ao gravar o vencedor não trava a rodada', async () => {
   const gemini = structuredClone(geminiOk);
   const ev = JSON.parse(gemini.candidates[0].content.parts[0].text);

@@ -1,9 +1,9 @@
 // Análise de áudio pelo Gemini: instruções, schema da resposta e conversão do resultado
 // em detecções com hora real. O Gemini ouve o áudio direto (sem transcrição prévia).
 
-import { cleanWinners, scrubPersonal } from './winners.js';
+import { cleanWinners, saysWin, scrubPersonal } from './winners.js';
 
-export const PROMPT_VERSION = 'audio-v4';
+export const PROMPT_VERSION = 'audio-v5';
 
 export const SYSTEM = `Você ouve trechos de áudio de rádios FM de São Paulo para encontrar SORTEIOS e PROMOÇÕES anunciados no ar.
 REGRAS:
@@ -20,6 +20,9 @@ REGRAS:
    - "sorteio_radio": a rádio anuncia sorteio/promoção dela, futuro ou em andamento;
    - "publicidade_com_sorteio": comercial de loja/marca com sorteio ou promoção própria;
    - "resultado_ou_passado": ganhador anunciado (com ou sem nome), prêmio entregue a alguém no ar ("você acabou de ganhar..."), sorteio que já aconteceu ou encerrou.
+     Vale mesmo que seja promoção da própria rádio ou de patrocinador: se o locutor diz quem ganhou ou levou ("o kit ficou para Fulana",
+     "saiu para o Fulano", "quem está levando é...", "Fulano, parabéns, ganhou o cupom"), o evento é "resultado_ou_passado", não "sorteio_radio"
+     nem "publicidade_com_sorteio". Se na mesma fala ele também chama para a próxima rodada, são dois eventos (regra 4b).
    Resultado de loteria (Mega-Sena, Lotofácil etc.) e notícia (crime, trânsito, acidente) não são eventos de nenhuma categoria.
    Depoimento de cliente em comercial ("eu comprei e melhorei"), história ou recado de ouvinte não são resultado.
    Liste TODOS: inclusive comerciais de lojas e marcas com sorteio, concurso ou "comprou, concorreu", mesmo que curtos.
@@ -27,13 +30,13 @@ REGRAS:
 6. tempo.tipo: "relativo" (daqui a 2 horas → minutos=120), "parte_do_dia" (hoje à noite), "mesmo_horario" (amanhã nesse horário),
    "dia_semana" (sexta, no programa da manhã), "horario" (às 17h), "vago_proximo" (daqui a pouco), "condicional" (quando tocar a música X),
    "em_andamento" (está valendo agora), "nao_dito".
-7. evidencia: a frase falada que comprova, transcrita literalmente, curta (até 300 caracteres).
+7. evidencia: a frase falada que comprova, transcrita literalmente, curta (até 300 caracteres). No resultado, inclua o nome do ganhador e as palavras que dizem que ele ganhou.
 8. inicio: posição (MM:SS, contada do começo daquele trecho de áudio) em que começa a fala da evidência.
 9. Cada trecho é independente: responda um item em "trechos" para cada trecho recebido, na mesma ordem, com o número do trecho.
-10. ganhadores: só em "resultado_ou_passado" e só quando o locutor diz que a pessoa GANHOU um prêmio ou sorteio; uma entrada por pessoa
-    que ganhou, e "premio" diz o que ela ganhou. nome: como o locutor disse (null se não disse);
+10. ganhadores: só quando o locutor diz que a pessoa GANHOU ou LEVOU um prêmio ou sorteio (o evento é então "resultado_ou_passado");
+    uma entrada por pessoa que ganhou, e "premio" diz o que ela ganhou. nome: como o locutor disse (null se não disse);
     local: bairro ou cidade dita (null se não); detalhe: outra coisa dita sobre a pessoa ou sobre como ganhou, ex.: "ligou pelo WhatsApp",
-    "acertou a música" (null se não). Se o locutor não disse que alguém ganhou, ou nas outras categorias, "ganhadores" fica vazio.`;
+    "acertou a música" (null se não). Se o locutor não disse que alguém ganhou, "ganhadores" fica vazio.`;
 
 const EVENTO = {
   type: 'object',
@@ -68,7 +71,7 @@ const EVENTO = {
     regras_citadas: { type: ['string', 'null'] },
     ganhadores: {
       type: 'array',
-      description: 'só em resultado_ou_passado: quem ganhou, como o locutor falou',
+      description: 'quem ganhou ou levou, como o locutor falou (o evento é resultado_ou_passado)',
       items: {
         type: 'object',
         properties: { nome: { type: ['string', 'null'] }, local: { type: ['string', 'null'] }, detalhe: { type: ['string', 'null'] } },
@@ -144,12 +147,15 @@ export function toDetections(json, chunks, { webDelayS = {} } = {}) {
       const delay = webDelayS[c.stationId] ?? 0;
       const spokenAt = offClamped === null || !c.audioStart ? null
         : new Date(new Date(c.audioStart).getTime() + offClamped * 1000 - delay * 1000);
-      const result = e.categoria === 'resultado_ou_passado';
       const evidencia = String(e.evidencia ?? '');
+      const ganhadores = cleanWinners(e.ganhadores);
+      // o modelo às vezes põe o anúncio do ganhador em sorteio_radio/publicidade e o nome se perdia (Kiss, Band,
+      // Metropolitana, Massa e Top FM, 08 a 10/12): com nome e frase de vitória, é resultado
+      const result = e.categoria === 'resultado_ou_passado' || (ganhadores.some((g) => g.nome) && saysWin(evidencia));
       rows.push({
         chunk_id: c.id,
         station_id: c.stationId,
-        categoria: e.categoria,
+        categoria: result ? 'resultado_ou_passado' : e.categoria,
         premio: e.premio ?? null,
         programa: e.programa ?? null,
         tempo: e.tempo ?? null,
@@ -157,7 +163,7 @@ export function toDetections(json, chunks, { webDelayS = {} } = {}) {
         prazo_inscricao: e.prazo_inscricao ?? null,
         regras_citadas: e.regras_citadas ?? null,
         // ganhadores só em resultado; telefone, CPF e e-mail que escaparem do modelo são apagados aqui
-        ganhadores: result ? cleanWinners(e.ganhadores) : [],
+        ganhadores: result ? ganhadores : [],
         evidencia: (result ? scrubPersonal(evidencia) : evidencia).slice(0, 300),
         offset_s: offClamped,
         offset_valid: off !== null && off <= c.audioS + 1,

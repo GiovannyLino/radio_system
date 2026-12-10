@@ -6,8 +6,9 @@ import { normalize } from './text.js';
 
 const H = 3_600_000;
 const REDACTED = '[dado pessoal]';
-// a frase do locutor precisa dizer que alguém ganhou (sem acento, minúsculas)
-const WIN = /\b(ganh\w*|vencedor\w*|venceu|levou|premiad\w*|contemplad\w*|sortead\w*|faturou|parabens)\b/;
+// a frase do locutor precisa dizer que alguém ganhou (sem acento, minúsculas). "ficou para", "saiu para",
+// "tá levando", "vai faturar" eram descartados (Kiss, 89 FM, Nativa e Top FM, 08 a 10/12); "vou levar" não entra.
+const WIN = /\b(ganh\w*|vencedor\w*|venceu|levou|levando|vai levar|leva(?:r)? (?:pra|para) casa|premiad\w*|contemplad\w*|sortead\w*|fatur\w*|parabens|(?:saiu|ficou) (?:pra|para|com))\b/;
 
 // (11) 98765-4321 · 11 98765-4321 · +55 11 3333-3333 · 987654321 — não pega valores como 3.500.000,00
 const PHONE = /(?<![\d.,])(?:\+?55[\s.-]?)?(?:\(?\d{2}\)?[\s.-]?)?9?\d{4}[\s.-]?\d{4}(?!\d|[.,]\d)/g;

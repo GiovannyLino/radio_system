@@ -101,6 +101,21 @@ test('planWinners: só vira vencedor com nome, prêmio e frase de vitória (fals
   }
 });
 
+test('planWinners: outras formas de dizer quem ganhou, ouvidas de 08 a 10/12 e antes descartadas', () => {
+  const ok = (ev) => planWinners(det({ evidencia: ev }), [])[0].action;
+  for (const ev of [
+    'Kit da Kiss ficou para Helena Campos. A partir de amanhã, Helena, você tem cinco dias úteis para passar aqui', // Kiss
+    'O par de ingressos para o show do Jão, saiu para o Anderson Soares da Silva', // 89 FM
+    'Quem tá levando é o Breno Miguel da Silva Painso, tá bom?', // 89 FM
+    'Ana Paula Almeida, do Nascimento. Você está levando aqui da Nativa o panetone delicioso.', // Nativa
+    'E sorte maior ainda do Caíque José de Souza Alves, que vai levar Gabriele para o Villa Country', // Top FM
+    'Ivonete, leva para casa essa camiseta lindona da sua Nativa',
+    'Quem vai faturar esse presentão na madrugada é a Ruth Viana',
+  ]) assert.equal(ok(ev), 'insert', ev);
+  // "vou levar ... pra você" não é vitória (piada no ar da Band, 09/12)
+  assert.equal(ok('Ô Caipira, vou levar o vibrador pra você'), 'skip');
+});
+
 test('planWinners: ignora outras categorias, lista vazia e confiança muito baixa', () => {
   assert.deepEqual(planWinners(det({ categoria: 'sorteio_radio' }), []), []);
   assert.deepEqual(planWinners(det({ ganhadores: [] }), []), []);

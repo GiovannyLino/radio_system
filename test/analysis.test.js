@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOffset, toDetections, buildParts, responseSchema } from '../supabase/functions/_shared/analysis.js';
+import { parseOffset, toDetections, buildParts, responseSchema, SYSTEM, PROMPT_VERSION } from '../supabase/functions/_shared/analysis.js';
 
 test('parseOffset aceita MM:SS, H:MM:SS e segundos', () => {
   assert.equal(parseOffset('01:05'), 65);
@@ -62,6 +62,31 @@ test('toDetections: ganhadores só em resultado, limpos; telefone some da evidê
   assert.equal(rows[0].evidencia, 'a ganhadora é a Fernanda Souza, de Santo André, a gente liga no [dado pessoal]');
   assert.deepEqual(rows[1].ganhadores, []);
   assert.equal(rows[1].evidencia, 'mande WhatsApp para 11 3003-8900 e concorra');
+});
+
+test('toDetections: anúncio de ganhador com nome que o modelo pôs em sorteio_radio/publicidade vira resultado', () => {
+  // Kiss 10/12: "Kit da Kiss ficou para Helena Campos" veio como publicidade_com_sorteio e o nome se perdia
+  const json = { trechos: [{ trecho: 1, eventos: [
+    evento({ categoria: 'publicidade_com_sorteio', premio: 'Kit da Kiss', ganhadores: [{ nome: 'Helena Campos', local: null, detalhe: null }],
+      evidencia: 'Kit da Kiss ficou para Helena Campos, liga pra gente no 11 98765-4321' }),
+    evento({ premio: 'cupom de R$ 400', ganhadores: [{ nome: 'Edivan dos Santos', local: null, detalhe: null }],
+      evidencia: 'foi o Edivan dos Santos, parabéns Edivan, ganhou cupom de R$ 400' }),
+    // sem frase de vitória ou sem nome: continua como veio, sem ganhadores
+    evento({ premio: 'kit da Kiss', ganhadores: [{ nome: 'Wesley', local: null, detalhe: null }], evidencia: 'Wesley, você tá concorrendo ao kit' }),
+    evento({ ganhadores: [{ nome: null, local: 'Cidade Líder', detalhe: null }], evidencia: 'tem mais uma ganhadora, Cidade Líder' }),
+  ] }] };
+  const { rows } = toDetections(json, chunks);
+  assert.deepEqual(rows.map((r) => r.categoria), ['resultado_ou_passado', 'resultado_ou_passado', 'sorteio_radio', 'sorteio_radio']);
+  assert.deepEqual(rows[0].ganhadores, [{ nome: 'Helena Campos', local: null, detalhe: null }]);
+  assert.equal(rows[0].evidencia, 'Kit da Kiss ficou para Helena Campos, liga pra gente no [dado pessoal]');
+  assert.deepEqual(rows[1].ganhadores.map((g) => g.nome), ['Edivan dos Santos']);
+  assert.deepEqual(rows[2].ganhadores, []);
+  assert.deepEqual(rows[3].ganhadores, []);
+});
+
+test('SYSTEM: o prompt manda pôr em resultado o ganhador anunciado em promoção da rádio ou de patrocinador', () => {
+  assert.equal(PROMPT_VERSION, 'audio-v5');
+  for (const s of ['ficou para', 'saiu para', 'levando', 'mesmo que seja promoção da própria rádio']) assert.ok(SYSTEM.includes(s), s);
 });
 
 test('responseSchema: todo evento traz "ganhadores" (nome, local, detalhe)', () => {
