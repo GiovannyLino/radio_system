@@ -9,6 +9,10 @@ import { planWinners } from './winners.js';
 import * as db from './db.js';
 
 const MAX_ATTEMPTS = 3;
+// Google sobrecarregado (503) ou sem cota não é defeito do trecho: ele espera um modelo livre por até 50 min
+// (o arquivo fica 48 h na Files API). Em 10/12, desistir após 3 tentativas (~6 min) apagou 262 trechos sem análise.
+const MAX_WAIT_MS = 50 * 60_000;
+const idsIn = (list) => `id=in.(${list.map((c) => c.id).join(',')})`;
 
 /** Pedidos enviados por modelo (o Google conta todos, inclusive novas tentativas e 503) e modelos que o Google deu como sem cota hoje. */
 export const quotaFields = (x) => ({
@@ -29,7 +33,7 @@ export async function analyzeTask({ chunk_ids: ids } = {}) {
   if (!Array.isArray(ids) || !ids.length) return { ok: false, error: 'chunk_ids vazio' };
   const list = ids.map(Number).filter(Number.isInteger).join(',');
   const rows = await db.select('capture_chunks',
-    `id=in.(${list})&status=eq.analyzing&select=id,station_id,audio_start,audio_s,mime,gemini_file,gemini_uri,attempts,stations(name,web_delay_s)&order=station_id`);
+    `id=in.(${list})&status=eq.analyzing&select=id,station_id,audio_start,audio_s,mime,gemini_file,gemini_uri,attempts,stations(name,web_delay_s)&order=station_id,audio_start`);
   const chunks = rows.filter((r) => r.gemini_uri && r.audio_start).map((r) => ({
     id: r.id, stationId: r.station_id, stationName: r.stations?.name ?? r.station_id, webDelayS: r.stations?.web_delay_s ?? 0,
     audioStart: r.audio_start, audioS: r.audio_s, mime: r.mime, fileUri: r.gemini_uri, fileName: r.gemini_file, attempts: r.attempts,
@@ -55,12 +59,17 @@ export async function analyzeTask({ chunk_ids: ids } = {}) {
     }]);
     // devolve para nova tentativa (o despachante reenvia) ou desiste e apaga o áudio no Google
     const attempts = Math.max(...chunks.map((c) => c.attempts)) + 1;
-    const giveUp = attempts >= MAX_ATTEMPTS;
-    await db.update('capture_chunks', inIds, {
-      status: giveUp ? 'failed' : 'uploaded', attempts, error: `análise: ${String(err?.message ?? err).slice(0, 300)}`,
-    });
-    if (giveUp) await deleteAll(chunks, inIds);
-    return { ok: false, error: String(err?.message ?? err) };
+    const waitable = quota || err?.transient === true;
+    const now = Date.now();
+    const giveUp = chunks.filter((c) => (waitable ? now - Date.parse(c.audioStart) > MAX_WAIT_MS : attempts >= MAX_ATTEMPTS));
+    const keep = chunks.filter((c) => !giveUp.includes(c));
+    const error = `análise: ${String(err?.message ?? err).slice(0, 300)}`;
+    if (keep.length) await db.update('capture_chunks', idsIn(keep), { status: 'uploaded', attempts, error });
+    if (giveUp.length) {
+      await db.update('capture_chunks', idsIn(giveUp), { status: 'failed', attempts, error });
+      await deleteAll(giveUp, idsIn(giveUp));
+    }
+    return { ok: false, error: String(err?.message ?? err), waiting: keep.length, gaveUp: giveUp.length };
   }
 
   const audioTokens = r.usage.byModality?.find((m) => m.modality === 'AUDIO')?.tokenCount ?? null;

@@ -116,7 +116,7 @@ test('analyze: 503 (alta demanda) → 1 nova tentativa e passa para o outro mode
 test('analyze: 503 em todos os modelos → erro (trecho volta para nova tentativa), com os pedidos contados', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
-    [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
+    [isRest('capture_chunks', 'GET'), { body: [{ ...chunkRow, audio_start: new Date().toISOString() }] }],
     [(m, u) => u.includes(':generateContent'), { status: 503, body: { error: { code: 503, message: 'high demand' } } }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
     [isRest('capture_chunks', 'PATCH'), { body: [chunkRow] }],
@@ -128,6 +128,55 @@ test('analyze: 503 em todos os modelos → erro (trecho volta para nova tentativ
   assert.equal(llm.model, 'gemini-3.1-flash-lite');
   assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 2, 'gemini-3.1-flash-lite': 2 });
   assert.equal(calls.find((c) => c.method === 'PATCH').body.status, 'uploaded');
+});
+
+test('analyze: sobrecarga ou falta de cota não descarta o trecho depois de 3 tentativas; só depois de 50 min', async () => {
+  // 10/12: 262 trechos apagados sem análise porque o Google ficou em 503 por mais de 6 min
+  const recente = { ...chunkRow, id: 7, attempts: 5, audio_start: new Date(Date.now() - 20 * 60_000).toISOString() };
+  const velho = { ...chunkRow, id: 8, attempts: 1, gemini_file: 'files/old', audio_start: new Date(Date.now() - 55 * 60_000).toISOString() };
+  mockFetch([
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('capture_chunks', 'GET'), { body: [recente, velho] }],
+    [(m, u) => u.includes(':generateContent'), { status: 503, body: { error: { code: 503, message: 'high demand' } } }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('capture_chunks', 'PATCH'), { body: [{}] }],
+    [(m) => m === 'DELETE', { body: {} }],
+  ]);
+  const r = await analyzeTask({ chunk_ids: [7, 8] });
+  assert.equal(r.ok, false);
+  const patches = calls.filter((c) => c.method === 'PATCH').map((c) => [decodeURIComponent(c.url).match(/id=in\.\(([\d,]+)\)/)[1], c.body.status]);
+  assert.deepEqual(patches.slice(0, 2), [['7', 'uploaded'], ['8', 'failed']]);
+  // só o arquivo do trecho velho é apagado no Google
+  assert.deepEqual(calls.filter((c) => c.method === 'DELETE').map((c) => c.url.split('/').pop()), ['old']);
+  // a seleção traz os trechos em ordem de rádio e hora (2 rodadas no mesmo pedido)
+  assert.match(calls.find((c) => c.method === 'GET' && c.url.includes('/capture_chunks')).url, /order=station_id,audio_start/);
+});
+
+test('analyze: sem modelo com cota (contagem local) também espera, sem gastar pedido', async () => {
+  mockFetch([
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [{ model: 'gemini-3.5-flash-lite', calls: 1000000 }, { model: 'gemini-3.1-flash-lite', calls: 1000000 }] }],
+    [isRest('capture_chunks', 'GET'), { body: [{ ...chunkRow, attempts: 4, audio_start: new Date().toISOString() }] }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('capture_chunks', 'PATCH'), { body: [{}] }],
+  ]);
+  const r = await analyzeTask({ chunk_ids: [7] });
+  assert.equal(r.ok, false);
+  assert.ok(!calls.some((c) => c.url.includes(':generateContent')));
+  assert.equal(calls.find((c) => c.method === 'PATCH').body.status, 'uploaded');
+});
+
+test('analyze: erro do próprio pedido (400) desiste depois de 3 tentativas, mesmo com trecho novo', async () => {
+  mockFetch([
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('capture_chunks', 'GET'), { body: [{ ...chunkRow, attempts: 2, audio_start: new Date().toISOString() }] }],
+    [(m, u) => u.includes(':generateContent'), { status: 400, body: { error: { message: 'malformed' } } }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('capture_chunks', 'PATCH'), { body: [{}] }],
+    [(m) => m === 'DELETE', { body: {} }],
+  ]);
+  await analyzeTask({ chunk_ids: [7] });
+  assert.equal(calls.find((c) => c.method === 'PATCH').body.status, 'failed');
+  assert.ok(calls.some((c) => c.method === 'DELETE'));
 });
 
 test('analyze: erro do Gemini devolve o trecho para nova tentativa (attempts+1)', async () => {
