@@ -19,6 +19,7 @@ export async function invokeFn(name, body) {
 export const STATION_COLORS = {
   bandfm: '#60a5fa', nativa: '#f97316', disney: '#a78bfa', mix: '#f472b6', jovempan: '#facc15',
   metropolitana: '#34d399', gazeta: '#94a3b8', alpha: '#38bdf8', '89fm': '#ef4444', massa: '#a3e635', topfm: '#e879f9',
+  kiss: '#e2e8f0',
 };
 export const stationColor = (id) => STATION_COLORS[id] ?? '#8b95bd';
 

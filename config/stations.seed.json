@@ -132,6 +132,18 @@
         { "url": "https://ice.fabricahost.com.br/topfm1041sp", "format": "aac 48 kbps", "primary": true, "sourcePage": "https://topfmsp.com.br/player-topfmsp/ (player socialradio.com.br/radio/topfmsp, <audio> toca este endereço; verificado em 09/12/2026)" }
       ],
       "terms": { "url": "https://www.socialradio.com.br/termos-de-uso", "status": "nao_confirmado", "notes": "O site da rádio (topfmsp.com.br) não publica termos de uso. Os do player oficial (Social Rádio, versão 2026-10-16) não falam de acesso automatizado; dizem que o acesso ao player não concede licença para retransmitir, gravar, distribuir ou explorar comercialmente sem autorização, ressalvados os usos permitidos por lei. Lido em 09/12/2026." }
+    },
+    {
+      "id": "kiss",
+      "name": "Kiss FM",
+      "city": "São Paulo",
+      "frequency": "92.5",
+      "active": true,
+      "streams": [
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFMAAC.aac?dist=triton-widget", "format": "aac 64 kbps", "primary": true, "sourcePage": "https://kissfm.com.br/aovivo/ (player Triton station=RADIO_KISSFM; mount listado pela API livestream da Triton; verificado em 09/12/2026)" },
+        { "url": "https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFM_ADP.aac?dist=triton-widget", "format": "aac 128 kbps", "primary": false, "sourcePage": "https://kissfm.com.br/aovivo/ (mount que o player do site toca, via HLS; verificado em 09/12/2026)" }
+      ],
+      "terms": { "url": "https://kissfm.com.br/privacy-policy/", "status": "nao_confirmado", "notes": "O site (kissfm.com.br) não publica termos de uso. A página de política de privacidade é um modelo não preenchido (texto de exemplo). O robots.txt não bloqueia nada. Sem regra conhecida sobre acesso automatizado ou gravação. Verificado em 09/12/2026." }
     }
   ]
 }

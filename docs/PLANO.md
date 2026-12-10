@@ -137,15 +137,17 @@ Sem mudança desde a v2. Gazeta e Disney estão **desativadas** até haver autor
 | 89 FM (SP) | `https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_89FM_ADP.aac?dist=site-89fm` | AAC, 129 kbps | sim |
 | Massa FM (SP, 92.9) — incluída em 07/12/2026 a pedido | `https://live.virtualcast.com.br/massasaopaulo` (player de massa.com.br/massa-fm-sao-paulo) | MP3, 128 kbps | sim |
 | Top FM (SP, 104.1) — incluída em 09/12/2026 a pedido | `https://ice.fabricahost.com.br/topfm1041sp` (player de topfmsp.com.br, via socialradio.com.br/radio/topfmsp) | AAC, 48 kbps | sim |
+| Kiss FM (SP, 92.5) — incluída em 09/12/2026 a pedido | `https://playerservices.streamtheworld.com/api/livestream-redirect/RADIO_KISSFMAAC.aac?dist=triton-widget` (player Triton de kissfm.com.br/aovivo, station RADIO_KISSFM; alternativa: mount RADIO_KISSFM_ADP, 128 kbps) | AAC, 64 kbps | sim |
 
 ## 4. Termos de uso das rádios
 
-Sem mudança desde a v2, mais a Massa e a Top FM:
+Sem mudança desde a v2, mais a Massa, a Top FM e a Kiss FM:
 - **Gazeta:** proíbe acesso automatizado sem autorização (verificado).
 - **Disney:** proibição provável.
 - **Jovem Pan e 89 FM:** uso pessoal, sem reprodução.
 - **Massa FM:** licença só para uso pessoal e não comercial; veda copiar, exibir em público e espelhar. Nada sobre acesso automatizado (lido em 07/12/2026). O servidor do stream recusa clientes genéricos (406), mas aceita o Radar identificado pelo próprio nome.
 - **Top FM:** o site da rádio não publica termos. Os do player (Social Rádio, versão 2026-10-16) nada dizem sobre acesso automatizado, mas afirmam que o player não dá licença para retransmitir, **gravar**, distribuir ou explorar comercialmente sem autorização, ressalvados os usos permitidos por lei (lido em 09/12/2026). O stream aceita o Radar identificado pelo próprio nome.
+- **Kiss FM:** o site não publica termos de uso; a página de política de privacidade é um modelo não preenchido e o robots.txt não bloqueia nada (verificado em 09/12/2026). O stream da Triton aceita o Radar identificado pelo próprio nome.
 - **Demais:** termos não confirmados.
 
 Proposta mantida: uso pessoal, sem redistribuir, só trechos curtos de evidência.
