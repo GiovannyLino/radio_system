@@ -50,6 +50,7 @@ const isRest = (table, method) => (m, u) => m === method && u.startsWith(`https:
 test('analyze: grava chamada, detecção com hora real, marca analisado e apaga o arquivo no Google', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes(':generateContent'), { body: geminiOk }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -76,6 +77,7 @@ test('analyze: grava chamada, detecção com hora real, marca analisado e apaga 
 test('analyze: cota esgotada no 1º modelo → usa o 2º', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes('gemini-3.5-flash-lite:generateContent'), { status: 429, body: { error: { message: 'Quota exceeded per day' } } }],
     [(m, u) => u.includes('gemini-3.1-flash-lite:generateContent'), { body: geminiOk }],
@@ -93,9 +95,10 @@ test('analyze: cota esgotada no 1º modelo → usa o 2º', async () => {
   assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 1, 'gemini-3.1-flash-lite': 1 });
 });
 
-test('analyze: 503 (alta demanda) → 1 nova tentativa e passa para o outro modelo; conta os 3 pedidos', async () => {
+test('analyze: 503 (alta demanda) → passa direto para o outro modelo, sem repetir no mesmo; conta os 2 pedidos', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes('gemini-3.5-flash-lite:generateContent'), { status: 503, body: { error: { code: 503, message: 'This model is currently experiencing high demand.' } } }],
     [(m, u) => u.includes('gemini-3.1-flash-lite:generateContent'), { body: geminiOk }],
@@ -109,13 +112,14 @@ test('analyze: 503 (alta demanda) → 1 nova tentativa e passa para o outro mode
   assert.equal(r.model, 'gemini-3.1-flash-lite');
   const llm = calls.find((c) => c.url.includes('/rest/v1/llm_calls')).body[0];
   assert.equal(llm.status, 'ok');
-  assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 2, 'gemini-3.1-flash-lite': 1 });
+  assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 1, 'gemini-3.1-flash-lite': 1 });
   assert.equal(llm.exhausted, null); // sobrecarga não é falta de cota
 });
 
 test('analyze: 503 em todos os modelos → erro (trecho volta para nova tentativa), com os pedidos contados', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [{ ...chunkRow, audio_start: new Date().toISOString() }] }],
     [(m, u) => u.includes(':generateContent'), { status: 503, body: { error: { code: 503, message: 'high demand' } } }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -126,7 +130,7 @@ test('analyze: 503 em todos os modelos → erro (trecho volta para nova tentativ
   const llm = calls.find((c) => c.url.includes('/rest/v1/llm_calls')).body[0];
   assert.equal(llm.status, 'error');
   assert.equal(llm.model, 'gemini-3.1-flash-lite');
-  assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 2, 'gemini-3.1-flash-lite': 2 });
+  assert.deepEqual(llm.requests, { 'gemini-3.5-flash-lite': 1, 'gemini-3.1-flash-lite': 1 });
   assert.equal(calls.find((c) => c.method === 'PATCH').body.status, 'uploaded');
 });
 
@@ -136,6 +140,7 @@ test('analyze: sobrecarga ou falta de cota não descarta o trecho depois de 3 te
   const velho = { ...chunkRow, id: 8, attempts: 1, gemini_file: 'files/old', audio_start: new Date(Date.now() - 55 * 60_000).toISOString() };
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [recente, velho] }],
     [(m, u) => u.includes(':generateContent'), { status: 503, body: { error: { code: 503, message: 'high demand' } } }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -155,6 +160,7 @@ test('analyze: sobrecarga ou falta de cota não descarta o trecho depois de 3 te
 test('analyze: sem modelo com cota (contagem local) também espera, sem gastar pedido', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [{ model: 'gemini-3.5-flash-lite', calls: 1000000 }, { model: 'gemini-3.1-flash-lite', calls: 1000000 }] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [{ ...chunkRow, attempts: 4, audio_start: new Date().toISOString() }] }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
     [isRest('capture_chunks', 'PATCH'), { body: [{}] }],
@@ -168,6 +174,7 @@ test('analyze: sem modelo com cota (contagem local) também espera, sem gastar p
 test('analyze: erro do próprio pedido (400) desiste depois de 3 tentativas, mesmo com trecho novo', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [{ ...chunkRow, attempts: 2, audio_start: new Date().toISOString() }] }],
     [(m, u) => u.includes(':generateContent'), { status: 400, body: { error: { message: 'malformed' } } }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -182,6 +189,7 @@ test('analyze: erro do próprio pedido (400) desiste depois de 3 tentativas, mes
 test('analyze: erro do Gemini devolve o trecho para nova tentativa (attempts+1)', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes(':generateContent'), { status: 400, body: { error: { message: 'bad' } } }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -198,6 +206,7 @@ test('analyze: erro do Gemini devolve o trecho para nova tentativa (attempts+1)'
 test('analyze: respeita a cota diária contada no banco (pula modelo que já gastou 490+)', async () => {
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [{ model: 'gemini-3.5-flash-lite', calls: 495 }] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes('gemini-3.1-flash-lite:generateContent'), { body: geminiOk }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -208,6 +217,73 @@ test('analyze: respeita a cota diária contada no banco (pula modelo que já gas
   const r = await analyzeTask({ chunk_ids: [7] });
   assert.equal(r.model, 'gemini-3.1-flash-lite');
   assert.ok(!calls.some((c) => c.url.includes('gemini-3.5-flash-lite')));
+});
+
+test('analyze: Google sobrecarregado há pouco → espera sem gastar pedido; trecho com mais de 50 min desiste', async () => {
+  // 16/12: reenviar a cada 2 min durante a sobrecarga gastou 839 pedidos para 53 análises e esgotou a cota do dia
+  const recente = { ...chunkRow, id: 7, attempts: 3, audio_start: new Date(Date.now() - 10 * 60_000).toISOString() };
+  const velho = { ...chunkRow, id: 8, gemini_file: 'files/old', audio_start: new Date(Date.now() - 55 * 60_000).toISOString() };
+  mockFetch([
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 120 }],
+    [isRest('capture_chunks', 'GET'), { body: [recente, velho] }],
+    [isRest('capture_chunks', 'PATCH'), { body: [{}] }],
+    [(m) => m === 'DELETE', { body: {} }],
+  ]);
+  const r = await analyzeTask({ chunk_ids: [7, 8] });
+  assert.equal(r.ok, false);
+  assert.equal(r.paused, 120);
+  assert.ok(!calls.some((c) => c.url.includes(':generateContent') || c.url.includes('/rest/v1/llm_calls')));
+  const patches = calls.filter((c) => c.method === 'PATCH').map((c) => [decodeURIComponent(c.url).match(/id=in\.\(([\d,]+)\)/)[1], c.body]);
+  // o recente volta para a fila sem contar tentativa; o velho desiste e apaga o arquivo no Google
+  assert.deepEqual(patches[0], ['7', { status: 'uploaded' }]);
+  assert.equal(patches[1][0], '8');
+  assert.equal(patches[1][1].status, 'failed');
+  assert.deepEqual(calls.filter((c) => c.method === 'DELETE').map((c) => c.url.split('/').pop()), ['old']);
+});
+
+test('analyze: pergunta a pausa com os minutos configurados (GEMINI_PAUSE_MIN)', async () => {
+  process.env.GEMINI_PAUSE_MIN = '6';
+  try {
+    mockFetch([
+      [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
+      [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+      [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
+      [(m, u) => u.includes(':generateContent'), { body: geminiOk }],
+      [isRest('llm_calls', 'POST'), { status: 201 }],
+      [isRest('detections', 'POST'), { status: 201 }],
+      [isRest('capture_chunks', 'PATCH'), { body: [chunkRow] }],
+      [(m) => m === 'DELETE', { body: {} }],
+    ]);
+    const r = await analyzeTask({ chunk_ids: [7] });
+    assert.equal(r.ok, true);
+    assert.deepEqual(calls.find((c) => c.url.includes('rpc/analysis_pause_s')).body, { p_minutes: 6 });
+  } finally { delete process.env.GEMINI_PAUSE_MIN; }
+});
+
+test('analyze: 429 por MINUTO (quotaId do Google) pula o modelo sem marcar "sem cota hoje"; por DIA marca', async () => {
+  const q = (id) => ({ status: 429, body: { error: { code: 429, message: 'You exceeded your current quota, please check your plan and billing details.',
+    details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaMetric: 'm', quotaId: id }] }] } } });
+  mockFetch([
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
+    [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
+    [(m, u) => u.includes('gemini-3.5-flash-lite:generateContent'), q('GenerateContentInputTokensPerModelPerMinute-FreeTier')],
+    [(m, u) => u.includes('gemini-3.1-flash-lite:generateContent'), q('GenerateRequestsPerDayPerProjectPerModel-FreeTier')],
+    [(m, u) => u.includes('gemini-3.1-flash-lite-preview:generateContent'), { body: geminiOk }],
+    [isRest('llm_calls', 'POST'), { status: 201 }],
+    [isRest('detections', 'POST'), { status: 201 }],
+    [isRest('capture_chunks', 'PATCH'), { body: [chunkRow] }],
+    [(m) => m === 'DELETE', { body: {} }],
+  ]);
+  process.env.GEMINI_MODELS = 'gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.1-flash-lite-preview';
+  try {
+    const r = await analyzeTask({ chunk_ids: [7] });
+    assert.equal(r.model, 'gemini-3.1-flash-lite-preview');
+    const llm = calls.find((c) => c.url.includes('/rest/v1/llm_calls')).body[0];
+    assert.deepEqual(llm.exhausted, ['gemini-3.1-flash-lite']);
+    // o tipo do limite fica gravado no começo do erro, sem ser cortado
+    assert.match(llm.skipped[0].error, /^\[GenerateContentInputTokensPerModelPerMinute-FreeTier\] You exceeded/);
+  } finally { delete process.env.GEMINI_MODELS; }
 });
 
 test('serveTask: exige o segredo interno', async () => {
@@ -224,6 +300,7 @@ test('analyze: detecção nova vira sorteio consolidado com janela resolvida', a
   const inserted = [];
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes(':generateContent'), { body: geminiOk }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -262,6 +339,7 @@ test('analyze: resultado com ganhador encerra o sorteio e grava o vencedor ligad
   const saved = [];
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes(':generateContent'), { body: gemini }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -309,6 +387,7 @@ test('analyze: ganhador anunciado como publicidade (Kiss, 10/12) vira vencedor e
   const saved = [];
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes(':generateContent'), { body: gemini }],
     [isRest('llm_calls', 'POST'), { status: 201 }],
@@ -340,6 +419,7 @@ test('analyze: falha ao gravar o vencedor não trava a rodada', async () => {
   gemini.candidates[0].content.parts[0].text = JSON.stringify(ev);
   mockFetch([
     [isRest('rpc/llm_calls_today', 'POST'), { body: [] }],
+    [isRest('rpc/analysis_pause_s', 'POST'), { body: 0 }],
     [isRest('capture_chunks', 'GET'), { body: [chunkRow] }],
     [(m, u) => u.includes(':generateContent'), { body: gemini }],
     [isRest('llm_calls', 'POST'), { status: 201 }],

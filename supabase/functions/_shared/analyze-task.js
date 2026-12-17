@@ -43,12 +43,27 @@ export async function analyzeTask({ chunk_ids: ids } = {}) {
   const inIds = `id=in.(${chunkIds.join(',')})`;
   const withSpeech = env('EVAL_SPEECH', '0') === '1';
 
+  // Google sobrecarregado há pouco: não gasta pedido (os 503 contam na cota); o trecho segue guardado
+  const pauseS = Number(await db.rpc('analysis_pause_s', { p_minutes: Number(env('GEMINI_PAUSE_MIN', '4')) })) || 0;
+  if (pauseS > 0) {
+    const old = chunks.filter((c) => Date.now() - Date.parse(c.audioStart) > MAX_WAIT_MS);
+    const keep = chunks.filter((c) => !old.includes(c));
+    if (keep.length) await db.update('capture_chunks', idsIn(keep), { status: 'uploaded' });
+    if (old.length) {
+      await db.update('capture_chunks', idsIn(old), { status: 'failed', error: 'análise: Google sobrecarregado por mais de 50 min' });
+      await deleteAll(old, idsIn(old));
+    }
+    return { ok: false, paused: pauseS, waiting: keep.length, gaveUp: old.length };
+  }
+
   let r;
   try {
     const models = await availableModels();
     if (!models.length) throw new QuotaError('cota diária de todos os modelos atingida (contagem local)', null, null);
     r = await generateJsonRouted({
       models, system: SYSTEM, user: buildParts(chunks, { withSpeech }), schema: responseSchema({ withSpeech }), temperature: 0,
+      // 503 → passa direto ao próximo modelo (16/12: repetir no mesmo modelo dobrou os pedidos gastos na sobrecarga)
+      serverRetries: 0,
     });
   } catch (err) {
     const quota = err instanceof QuotaError;

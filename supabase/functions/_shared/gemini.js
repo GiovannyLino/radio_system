@@ -26,6 +26,20 @@ function retryDelayMs(errBody) {
   return m ? Math.ceil(Number(m[1]) * 1000) : null;
 }
 
+/**
+ * 429 do Google. A mensagem ("You exceeded your current quota...") é a mesma para todo limite; o tipo vem em
+ * error.details (QuotaFailure.violations[].quotaId), por exemplo GenerateRequestsPerDayPerProjectPerModel-FreeTier
+ * ou GenerateContentInputTokensPerModelPerMinute-FreeTier. Os ids vão no começo da mensagem para não serem cortados.
+ */
+export function quotaError(data, model, wait = retryDelayMs(data)) {
+  const ids = (data?.error?.details ?? []).filter((d) => d['@type']?.includes('QuotaFailure'))
+    .flatMap((d) => d.violations ?? []).map((v) => v.quotaId).filter(Boolean);
+  const msg = data?.error?.message ?? 'cota esgotada';
+  const e = new QuotaError(ids.length ? `[${[...new Set(ids)].join(', ')}] ${msg}` : msg, wait, model);
+  e.quotaIds = [...new Set(ids)];
+  return e;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -77,7 +91,7 @@ export async function generateJson({ model, system, user, schema, apiKey, temper
       const wait = retryDelayMs(data);
       // cota diária ou espera longa: não adianta segurar a função; o roteador tenta outro modelo
       if (wait === null || wait > 20_000 || attempt++ >= maxRetries) {
-        throw new QuotaError(data?.error?.message ?? 'cota esgotada', wait, model);
+        throw quotaError(data, model, wait);
       }
       await sleep(wait);
       continue;
@@ -122,8 +136,12 @@ function transient(message, model) {
 }
 
 /** O Google recusou porque a cota do DIA acabou (não adianta tentar esse modelo de novo até a meia-noite do Pacífico). */
+// Com o quotaId do Google, só o limite POR DIA tira o modelo da fila; o por minuto só pula para o próximo modelo
+// (17/12: 429 "quota exceeded" num modelo que respondeu 17 s depois travou a análise por engano).
 export const isDailyQuota = (err) => err instanceof QuotaError
-  && ((err.retryAfterMs ?? 0) > 30 * 60_000 || /per ?day|perday|daily/i.test(err.message));
+  && (err.quotaIds?.length
+    ? err.quotaIds.some((id) => /PerDay/i.test(id))
+    : (err.retryAfterMs ?? 0) > 30 * 60_000 || /per ?day|perday|daily/i.test(err.message));
 
 /**
  * Tenta os modelos em ordem; pula para o próximo quando um está sem cota ou sobrecarregado.
@@ -142,7 +160,7 @@ export async function generateJsonRouted({ models, ...o }) {
       return { ...r, skipped, requests, exhausted };
     } catch (err) {
       if (err instanceof QuotaError || err.transient) {
-        skipped.push({ model, error: String(err.message).slice(0, 200) });
+        skipped.push({ model, error: String(err.message).slice(0, 400) });
         if (isDailyQuota(err)) exhausted.push(model);
         if (err.transient) lastTransient = err;
         continue;
@@ -192,7 +210,7 @@ export async function generateText({ model, system, contents, apiKey, temperatur
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch { data = null; }
-  if (res.status === 429) throw new QuotaError(data?.error?.message ?? 'cota esgotada', retryDelayMs(data), model);
+  if (res.status === 429) throw quotaError(data, model);
   if (!res.ok || !data) throw new UnavailableError(`HTTP ${res.status}: ${(data?.error?.message ?? text).slice(0, 200)}`, model);
   const cand = data.candidates?.[0];
   const out = (cand?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('').trim();
@@ -221,7 +239,7 @@ export async function generateTextRouted({ models, timeoutMs = 12_000, budgetMs 
       const r = await generateText({ model, ...o, timeoutMs: Math.min(timeoutMs, left) });
       return { ...r, skipped, requests, exhausted };
     } catch (err) {
-      skipped.push({ model, error: String(err?.message ?? err).slice(0, 200) });
+      skipped.push({ model, error: String(err?.message ?? err).slice(0, 400) });
       if (isDailyQuota(err)) exhausted.push(model);
     }
   }
